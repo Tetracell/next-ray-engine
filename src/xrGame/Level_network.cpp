@@ -85,7 +85,15 @@ void CLevel::remove_objects()
 	g_b_ClearGameCaptions = true;
 
 	if (!g_dedicated_server)
-		ai().script_engine().collect_all_garbage();
+	{
+		// a level change closes the Lua state right after this (MakeReconnect queues KERNEL:start), so the full
+		// collection here only frees what lua_close is about to free -- 79.9 ms of a 451 ms teardown
+		if (!Engine.Event.Peek("KERNEL:start"))
+		{
+			PROF_EVENT("remove: lua collection");
+			ai().script_engine().collect_all_garbage();
+		}
+	}
 
 	stalker_animation_data_storage().clear();
 
