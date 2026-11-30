@@ -62,6 +62,7 @@
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "lua_sampler.h"
+#include "../xrCore/model_decode.h"
 
 #ifdef DEBUG
 #include "level_debug.h"
@@ -81,6 +82,10 @@ u32 lvInterpSteps = 0;
 #ifdef SPAWN_ANTIFREEZE
 BOOL spawn_antifreeze = TRUE;
 BOOL spawn_antifreeze_debug = FALSE;
+// During a load (the antifreeze proper only holds events once the game runs, but a level change spawns its objects
+// synchronously) queue the batch's models for the prefetcher first, so it loads them on its own thread while the
+// main one reads configs and spawns
+BOOL spawn_prefetch_on_load = TRUE;
 // spawn_frame_budget_ms: prefetched objects (an NPC and its items, ...) stop spawning after this long in a frame and the
 // ones left spawn in the next frames, so a squad that comes online no longer spawns in one frame (0: all at once)
 float g_spawn_frame_budget_ms = 4.f;
@@ -580,6 +585,51 @@ void CLevel::SortSpawnEventsQueue()
     std::stable_sort(queue.begin(), queue.end(), [this](const NET_Event& a, const NET_Event& b) { return SpawnEventCompare(a, b); });
 }
 
+// The models a spawn event needs: the section's `visual` (what CObject::Load creates) and the A-Life object's own
+// visual (what CGameObject::net_Spawn creates). Shared by the holding path and the load pre-pass below.
+bool CLevel::CollectSpawnModels(NET_Packet& P, models_set& models, u16& obj_id, bool& has_alife_object) const
+{
+	u16 parent_id;
+	shared_str section;
+	obj_id = GetSpawnInfo(P, parent_id, section);
+
+	if (pSettings->line_exist("spawn_antifreeze_ignore", section))
+		return false;
+
+	if (pSettings->line_exist(section.c_str(), "class"))
+	{
+		auto c = pSettings->r_string(section.c_str(), "class");
+		// Fake missiles of a weapon, and helicopters, are not worth prefetching
+		if (strstr(c, "G_RPG7") || strstr(c, "G_FAKE") || strstr(c, "C_HLCP"))
+			return false;
+	}
+
+	auto safe_insert = [](models_set& models, LPCSTR model)
+	{
+		if (!model)
+			return;
+		string_path modelWithoutExtension;
+		xr_strcpy(modelWithoutExtension, model);
+		xr_strlwr(modelWithoutExtension);
+		if (strext(modelWithoutExtension)) *strext(modelWithoutExtension) = 0;
+
+		if (xr_strcmp(modelWithoutExtension, "") != 0 && xr_strcmp(modelWithoutExtension, ".ogf") != 0)
+			models.insert(modelWithoutExtension);
+	};
+
+	// visual from the ltx
+	if (pSettings->line_exist(section, "visual"))
+		safe_insert(models, pSettings->r_string(section, "visual"));
+
+	// actual visual from the alife object
+	auto obj = ai().alife().objects().object(obj_id);
+	has_alife_object = obj != nullptr;
+	if (obj && obj->visual())
+		safe_insert(models, obj->visual()->get_visual());
+
+	return !models.empty();
+}
+
 void CLevel::ProcessPrefetchEvents(void* args)
 {
     auto events = reinterpret_cast<spawn_and_prefetch_events*>(args);
@@ -832,6 +882,29 @@ void CLevel::ProcessGameEvents()
 
 	// Game events
 	{
+#ifdef SPAWN_ANTIFREEZE
+		// A level change spawns thousands of objects in a few synchronous frames: the antifreeze above only holds
+		// events once the game runs, so here the prefetcher would sit idle while the main thread loads every model.
+		// Queue the batch's models first and the workers load them while this thread reads configs and spawns.
+		// Only a load delivers a batch this large, and a gameplay frame must not pay for the scan.
+		if (spawn_antifreeze && spawn_prefetch_on_load && events_to_process.size() >= 256 && ai().get_alife())
+		{
+			PROF_EVENT("ProcessGameEvents: queue the spawn batch's models");
+			NET_Packet tmp;
+			u16 obj_id;
+			bool has_alife_object = false;
+			for (const auto& E : events_to_process)
+			{
+				if (E.ID != M_SPAWN)
+					continue;
+				models_set models;
+				E.implication(tmp);
+				if (CollectSpawnModels(tmp, models, obj_id, has_alife_object))
+					for (const auto& model : models)
+						model_decode::queue(model.c_str());
+			}
+		}
+#endif
 		for (auto it = events_to_process.begin(); it != events_to_process.end(); )
 		{
 			PROF_EVENT("ProcessGameEvents game_events queue", PROF_CAT(GameLogic));
@@ -847,15 +920,6 @@ void CLevel::ProcessGameEvents()
 #ifdef SPAWN_ANTIFREEZE
 			if (spawn_antifreeze && g_bootComplete)
 			{
-				// Postpone M_EVENT for postponed spawns
-				//if (M_EVENT == ID && PostponedSpawn(dest))
-				//{
-				//	game_events->insert(P);
-				//	Msg("[ProcessGameEvents] postponed M_EVENT, object in prefetch queue: obj_id %d", dest);
-				//	it = game_events->queue.erase(it); // remove current event
-				//	continue;
-				//}
-
 				// add to prefetch_events queue for postponed spawn
 				if (M_SPAWN == ID)
 				{

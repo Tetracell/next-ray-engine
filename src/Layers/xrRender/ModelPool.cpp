@@ -2,6 +2,7 @@
 #pragma hdrstop
 
 #include "ModelPool.h"
+#include "../../xrCore/model_decode.h"
 #ifdef USE_DX11
 #include "../xrRenderPC_R4/r4_gpu_memory.h"
 #endif
@@ -220,25 +221,41 @@ dxRender_Visual* CModelPool::Instance_Register(LPCSTR N, dxRender_Visual* V)
 }
 
 
+static CModelPool* s_pool_for_decoder = nullptr;
+static void decode_thunk(LPCSTR name)
+{
+	if (s_pool_for_decoder)
+		s_pool_for_decoder->Prefetch_One(name, false);
+}
+
 void CModelPool::Destroy()
 {
+	// Decode workers first: they decode into the pool this is about to throw away
+	model_decode::stop();
+
 	// Pool
-	Pool.clear();
+	{
+		xrCriticalSectionGuard pool_guard(&PoolLock);
+		Pool.clear();
+	}
 
 	// Registry
-	while (!Registry.empty())
 	{
-		REGISTRY_IT it = Registry.begin();
-		dxRender_Visual* V = (dxRender_Visual*)it->first;
-		if (!V)
+		xrCriticalSectionGuard pool_guard(&PoolLock);
+		while (!Registry.empty())
 		{
-			Registry.erase(it);
-			continue;
-		}
+			REGISTRY_IT it = Registry.begin();
+			dxRender_Visual* V = (dxRender_Visual*)it->first;
+			if (!V)
+			{
+				Registry.erase(it);
+				continue;
+			}
 #ifdef _DEBUG
-		Msg				("ModelPool: Destroy object: '%s'",*V->dbg_name);
+			Msg				("ModelPool: Destroy object: '%s'",*V->dbg_name);
 #endif
-		DeleteInternal(V,TRUE);
+			DeleteInternal(V,TRUE);
+		}
 	}
 
 	// Base/Reference
@@ -260,6 +277,8 @@ void CModelPool::Destroy()
 
 CModelPool::CModelPool()
 {
+	s_pool_for_decoder = this;
+	model_decode::set_decoder(&decode_thunk);
 	bLogging = TRUE;
 	g_pMotionsContainer = xr_new<motions_container>();
 }
@@ -267,6 +286,8 @@ CModelPool::CModelPool()
 CModelPool::~CModelPool()
 {
 	Destroy();
+	if (s_pool_for_decoder == this)
+		s_pool_for_decoder = nullptr;
 	// Destroy() keeps the decoded motion sets on purpose (a level change must not re-parse them),
 	// so drop them here - at exit there is no next load to reuse them for.
 	if (g_pMotionsContainer) g_pMotionsContainer->clean(true);
@@ -296,6 +317,9 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert
 #ifdef _EDITOR
 	if (!name||!name[0])	return 0;
 #endif
+	// A level change queues its spawn models for parallel decoding (model_decode.h): if this one is queued, decode
+	// it here or wait for the worker that has it. Must stay above every lock in this function.
+	model_decode::resolve_main(name);
 	string_path low_name;
 	VERIFY(xr_strlen(name)<sizeof(low_name));
 	xr_strcpy(low_name, name);
@@ -588,6 +612,8 @@ dxRender_Visual* CModelPool::CreatePG(PS::CPGDef* source)
 
 void CModelPool::ClearPool(BOOL b_complete)
 {
+	// The decode workers write into what is about to be discarded
+	model_decode::stop();
 	xrCriticalSectionGuard pool_guard(&PoolLock);
 	POOL_IT _I = Pool.begin();
 	POOL_IT _E = Pool.end();

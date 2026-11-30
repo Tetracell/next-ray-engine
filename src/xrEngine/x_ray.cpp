@@ -31,6 +31,7 @@
 #include <unicode\ucnv.h>
 #include <discord\discord.h>
 #include "../xrCore/profiler.h"
+#include "../xrCore/model_decode.h"
 
 #include "xrSash.h"
 #include "MonitorList.h"
@@ -1706,6 +1707,7 @@ void CApplication::LoadBegin()
 	ll_dwReference++;
 	if (1 == ll_dwReference)
 	{
+		model_decode::reset();
 		g_appLoaded = FALSE;
 		g_screen_fade.on_load_begin();
 

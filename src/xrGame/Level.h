@@ -274,6 +274,7 @@ private:
 	bool PostponedSpawnFind(u16 id, const NET_Event& E) const;
 	bool PostponedSpawnFind(u16 id, NET_Packet& P) const;
 	bool SpawnEventCompare(const NET_Event& a, const NET_Event& b) const;
+	bool CollectSpawnModels(NET_Packet& P, models_set& models, u16& obj_id, bool& has_alife_object) const;
 #endif	
 
 public:

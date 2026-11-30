@@ -650,6 +650,7 @@
     <ClCompile Include="xrstring.cpp" />
     <ClCompile Include="xrSyncronize.cpp" />
     <ClCompile Include="Xr_ini.cpp" />
+    <ClCompile Include="model_decode.cpp" />
     <ClCompile Include="xr_shared.cpp" />
     <ClCompile Include="xr_trims.cpp" />
     <ClCompile Include="_compressed_normal.cpp" />
@@ -789,6 +790,7 @@
     <ClInclude Include="_vector4.h" />
     <ClInclude Include="DateTime.hpp" />
     <ClInclude Include="RingBuffer.h" />
+    <ClInclude Include="model_decode.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="xrCore.rc" />

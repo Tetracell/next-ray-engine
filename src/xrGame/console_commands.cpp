@@ -3,6 +3,7 @@
 #include "level_changer.h"
 #include "../xrEngine/xr_ioconsole.h"
 #include "../xrEngine/xr_ioc_cmd.h"
+#include "../xrCore/model_decode.h"
 #include "../xrEngine/customhud.h"
 #include "../xrEngine/fdemorecord.h"
 #include "../xrEngine/fdemoplay.h"
@@ -216,6 +217,7 @@ extern BOOL duplicate_story_id_crash;
 
 extern BOOL spawn_antifreeze;
 extern BOOL spawn_antifreeze_debug;
+extern BOOL spawn_prefetch_on_load;
 extern float g_spawn_frame_budget_ms;
 
 extern float IK_CALC_DIST;
@@ -3533,6 +3535,8 @@ void CCC_RegisterCommands()
 
 	CMD4(CCC_Integer, "spawn_antifreeze", &spawn_antifreeze, 0, 1);
 	CMD4(CCC_Integer, "spawn_antifreeze_debug", &spawn_antifreeze_debug, 0, 1);
+	CMD4(CCC_Integer, "spawn_prefetch_on_load", &spawn_prefetch_on_load, 0, 1);
+	CMD4(CCC_Integer, "models_decode_threads", &model_decode::threads, 1, 8);
 	CMD4(CCC_Float, "spawn_frame_budget_ms", &g_spawn_frame_budget_ms, 0.f, 100.f);
 
 	CMD4(CCC_Float, "ik_calc_dist", &IK_CALC_DIST, 50, 150);
