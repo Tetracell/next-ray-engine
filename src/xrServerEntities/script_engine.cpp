@@ -445,6 +445,23 @@ void CScriptEngine::init()
 		process_file_if_exists("_G", false);
 	}
 	m_reload_modules = save;
+	{
+		// _g is those same globals. axr_main loads every script under $game_scripts$ a second time into a namespace
+		// named after it (its ignore list keys "_G.script", the listing is lower case, so _g.script is not ignored),
+		// which re-runs this 3,471-line file just to build a _g table holding copies of the functions already in _G.
+		// Pointing _g at _G makes namespace_loaded("_g") true, so process_file_if_exists skips that run; the handful
+		// of mod scripts that read _g.clamp or set _g.<flag> still see a table with _g.script's definitions.
+		lua_State* L = lua();
+		lua_pushstring(L, "_G");
+		lua_rawget(L, LUA_GLOBALSINDEX);
+		if (lua_istable(L, -1))
+		{
+			lua_pushstring(L, "_g");
+			lua_pushvalue(L, -2);
+			lua_rawset(L, -3);
+		}
+		lua_pop(L, 1);
+	}
 
 	{
 		PROF_EVENT("script init: script classes");
