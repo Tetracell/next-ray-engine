@@ -901,7 +901,7 @@ void CLevel::ProcessGameEvents()
 				E.implication(tmp);
 				if (CollectSpawnModels(tmp, models, obj_id, has_alife_object))
 					for (const auto& model : models)
-						model_decode::queue(model.c_str());
+						model_decode::queue(model.c_str(), model_decode::prio_urgent);
 			}
 		}
 #endif

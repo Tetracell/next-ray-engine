@@ -27,10 +27,27 @@ XRCORE_API void set_decoder(void (*decode)(LPCSTR name)); // CModelPool's constr
 // A load is starting (main thread): forget the previous load's queue and note which thread the main one is
 XRCORE_API void reset();
 XRCORE_API void stop();             // join the workers (level end / device destroy)
-XRCORE_API void queue(LPCSTR name); // main thread: decode this name at some point
+// Wait until every job queued so far is decoded, on whatever thread queued them and of whichever tier:
+// CModelPool::Prefetch() hands the level's prefetch list over instead of decoding it one model at a time.
+XRCORE_API void wait_idle();
+// Two tiers, and every worker takes an urgent job before a backlog one (a decode already running is never
+// preempted). The spawn pre-pass queues what the next spawn burst needs and the main thread then blocks on those
+// inside Create; Prefetch() queues the level's whole list, which is only needed eventually.
+enum priority_t
+{
+	prio_urgent = 1,  // the spawn batch
+	prio_backlog = 2, // the level's prefetch list
+};
+XRCORE_API void queue(LPCSTR name, priority_t prio = prio_urgent); // main thread: decode this name at some point
 
 // Main thread, from CModelPool::Create: if this name is queued, decode it here or wait for the worker that has it.
 // Does nothing when nothing is queued (one relaxed load), when the name is not queued, or on a worker thread.
 XRCORE_API void resolve_main(LPCSTR name);
 
+XRCORE_API void dump(LPCSTR where);
+
+// True while the calling thread is the one a load runs on (the one resolve_main steals for)
+XRCORE_API bool on_main_thread();
+// True if the pre-pass queued this model: the decode was handed to a worker, or taken back by the main thread
+XRCORE_API bool covered(LPCSTR name);
 } // namespace model_decode
