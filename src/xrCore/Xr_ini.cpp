@@ -466,7 +466,9 @@ void CInifile::StashCurrentSection(
 			BaseData.emplace(CurrentBase->Name, *CurrentBase);
 			SectionToFilename[CurrentBase->Name] = currentFileName;
 		}
-		xr_delete(CurrentBase);
+		// The caller's scratch buffer (LTXLoad reuses one per kind), not ours to free
+		CurrentBase->Data.clear();
+		CurrentBase = nullptr;
 	}
 
 	// Store override section if exists
@@ -488,7 +490,8 @@ void CInifile::StashCurrentSection(
 			OverrideData.emplace(CurrentOverride->Name, *CurrentOverride);
 			OverrideToFilename[CurrentOverride->Name].insert(currentFileName);
 		}
-		xr_delete(CurrentOverride);
+		CurrentOverride->Data.clear();
+		CurrentOverride = nullptr;
 	}
 };
 
@@ -553,6 +556,17 @@ void CInifile::LTXLoad (
 	MezzStringBuffer str;
 	MezzStringBuffer str2;
 
+	// The leaf name of the file being parsed is what every item gets in its filename, and it only changes
+	// when an include (or a mod file loaded in the root file's place) hands a new name down the
+	// currentFileName buffer. Building it per line costs an std::string split, two by-value copies and an
+	// intern for a string that is one interned copy per file: 132k lines in the config tree, ~5 allocs each
+	shared_str itemFilename;
+	auto cacheItemFilename = [&]()
+	{
+		itemFilename = toLowerCaseCopy(trimCopy(getFilename(std::string(currentFileName)))).c_str();
+	};
+	cacheItemFilename();
+
 	BOOL bInsideSTR = FALSE;
 	BOOL bIsCurrentSectionOverride = FALSE;
 	BOOL bHasLoadedModFiles = FALSE;
@@ -611,6 +625,15 @@ void CInifile::LTXLoad (
 	};
 
 	xr_unordered_flat_set<shared_str> sectionsMarkedForCreate;
+
+	// The items of the section being parsed go into these, one per kind, and both are reused for every section of
+	// the file: a section starts with Data.clear(), which keeps the buffer. Growing a vector by hand costs 1,2,3,4,
+	// 6,9,13,19... allocations and copies every item on the way (7,464 sections in the config tree), and the exact
+	// sized copy into BaseData/OverrideData that StashCurrentSection already does is what ends up being kept
+	Sect SectionScratch;
+	Sect OverrideScratch;
+	SectionScratch.Data.reserve(64);
+	OverrideScratch.Data.reserve(64);
 
 	while (!F->eof() || (bIsRootFile && !bHasLoadedModFiles))
 	{
@@ -695,6 +718,10 @@ void CInifile::LTXLoad (
 				);
 				d += dt;
 			}
+
+			// the last mod file loaded left its name in currentFileName, and the lines that follow in the
+			// root file have always taken it from there - keep that, just don't rebuild it per line
+			cacheItemFilename();
 
 			continue;
 		}
@@ -801,6 +828,10 @@ void CInifile::LTXLoad (
 					);
 			}
 
+			// loadFile left the included file's name in currentFileName; the lines after #include have always
+			// used it as their filename, so refresh the cached name rather than once-per-call
+			cacheItemFilename();
+
 			continue;
 		}
 		else if (str[0] && strstr(str, "!![") == &str[0])
@@ -854,16 +885,18 @@ void CInifile::LTXLoad (
 				}
 			}
 
-			// Create appropriate section (base or override)
+			// Create appropriate section (base or override), in the scratch buffer of its kind
 			if (bIsCurrentSectionOverride)
 			{
-				CurrentOverride = xr_new<Sect>();
-				CurrentOverride->Name = SecName.c_str();
+				OverrideScratch.Data.clear();
+				OverrideScratch.Name = SecName.c_str();
+				CurrentOverride = &OverrideScratch;
 			}
 			else
 			{
-				CurrentBase = xr_new<Sect>();
-				CurrentBase->Name = SecName.c_str();
+				SectionScratch.Data.clear();
+				SectionScratch.Name = SecName.c_str();
+				CurrentBase = &SectionScratch;
 			}
 
 			R_ASSERT3(strchr(str, ']'), "Bad ini section found: ", str);
@@ -951,8 +984,7 @@ void CInifile::LTXLoad (
 			}
 			I.second = bIsDelete ? DLTX_DELETE.c_str() : (str2[0] ? str2.GetBuffer() : NULL);
 
-			auto fname = toLowerCaseCopy(trimCopy(getFilename(std::string(currentFileName))));
-			I.filename = fname.c_str();
+			I.filename = itemFilename;
 			I.depth = depth;
 
 			if (*I.first || *I.second)
@@ -980,12 +1012,11 @@ void CInifile::LTXLoad (
 		auto SectIt = BaseData.find(SecName);
 		if (SectIt == BaseData.end())
 		{
-			CurrentBase = xr_new<Sect>();
-			CurrentBase->Name = SecName.c_str();
-			BaseData.emplace(CurrentBase->Name, *CurrentBase);
-			OverrideToFilename[CurrentBase->Name].insert(currentFileName);
-			SectionToFilename[CurrentBase->Name] = currentFileName;
-			xr_delete(CurrentBase);
+			SectionScratch.Data.clear();
+			SectionScratch.Name = SecName.c_str();
+			BaseData.emplace(SectionScratch.Name, SectionScratch);
+			OverrideToFilename[SectionScratch.Name].insert(currentFileName);
+			SectionToFilename[SectionScratch.Name] = currentFileName;
 		}
 	}
 };
