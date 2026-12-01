@@ -252,8 +252,10 @@ void CModelPool::Destroy()
 		Models.clear();
 	}
 
-	// cleanup motions container
-	g_pMotionsContainer->clean(false);
+	// Motion sets are kept for the whole session on purpose: a level change dropped them, and the
+	// next level re-parsed every OMF it needed (~800 ms, all of it in the first animated model).
+	// The blocks are owned by the shared memory container and are reference counted, so what stays
+	// resident is only what no model holds any more - tens of MB, not a leak per level.
 }
 
 CModelPool::CModelPool()
@@ -265,6 +267,9 @@ CModelPool::CModelPool()
 CModelPool::~CModelPool()
 {
 	Destroy();
+	// Destroy() keeps the decoded motion sets on purpose (a level change must not re-parse them),
+	// so drop them here - at exit there is no next load to reuse them for.
+	if (g_pMotionsContainer) g_pMotionsContainer->clean(true);
 	xr_delete(g_pMotionsContainer);
 }
 
