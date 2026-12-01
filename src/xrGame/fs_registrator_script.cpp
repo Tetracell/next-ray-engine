@@ -140,19 +140,45 @@ FS_file_list_ex::FS_file_list_ex(LPCSTR path, u32 flags, LPCSTR mask)
 {
 	const u64 t_begin = CPU::QPC();
 	FS_Path* P = FS.get_path(path);
-	// The scripts folder is listed three times in every level load (axr_main, dxml_core, MCM), ~0.43 s each on the
-	// Steam Deck: reading the folder through Proton and MO2's virtual file system. The game doesn't write scripts, so
-	// listings within 10 s of its last rescan use that one; a script added by hand shows up at the next load
-	static u64 last_scripts_rescan = 0;
-	const bool scripts = !_stricmp(path, "$game_scripts$");
-	const bool recent = scripts && last_scripts_rescan && t_begin - last_scripts_rescan < 10 * CPU::qpc_freq;
+	// A folder listed recently is not walked again: the folders a level load lists (scripts, configs, mods) are not
+	// written while the game runs, and walking one through Mod Organizer's virtual file system costs tens of
+	// microseconds per file - a load's 15 listings re-registered 3,667 entries in 141 ms. Ten seconds is the window
+	// the scripts folder alone used to have; a file added by hand shows up at the next load. Anything under
+	// $app_data_root$ is written by the game itself (saves, MCM settings), so those keep being rescanned
+	static std::vector<std::pair<std::string, u64>> recent_rescans;
+	FS_Path* appdata = FS.get_path("$app_data_root$");
+	const bool writable = appdata && appdata->m_Path && appdata->m_Path[0] &&
+		0 == strncmp(P->m_Path, appdata->m_Path, xr_strlen(appdata->m_Path));
+	bool recent = false;
+	if (!writable)
+	{
+		for (auto& entry : recent_rescans)
+		{
+			if (0 == xr_strcmp(entry.first.c_str(), P->m_Path))
+			{
+				recent = t_begin - entry.second < 10 * CPU::qpc_freq;
+				break;
+			}
+		}
+	}
 	if (!recent)
 	{
 		P->m_Flags.set(FS_Path::flNeedRescan,TRUE);
 		FS.m_Flags.set(CLocatorAPI::flNeedCheck,TRUE);
 		FS.rescan_pathes();
-		if (scripts)
-			last_scripts_rescan = t_begin;
+		if (!writable)
+		{
+			bool known = false;
+			for (auto& entry : recent_rescans)
+				if (0 == xr_strcmp(entry.first.c_str(), P->m_Path))
+				{
+					entry.second = t_begin;
+					known = true;
+					break;
+				}
+			if (!known)
+				recent_rescans.emplace_back(P->m_Path, t_begin);
+		}
 	}
 	const u64 t_rescanned = CPU::QPC();
 
