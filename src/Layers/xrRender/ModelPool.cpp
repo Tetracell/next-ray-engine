@@ -547,11 +547,22 @@ void CModelPool::Prefetch()
 	string256 section;
 	strconcat(sizeof(section), section, "prefetch_visuals_", g_pGamePersistent->m_game_params.m_game_type);
 	CInifile::Sect& sect = pSettings->r_section(section);
-	for (CInifile::SectCIt I = sect.Data.begin(); I != sect.Data.end(); I++)
+	// The same independent decodes the load's pre-pass hands to model_decode: the level load waits for this list
+	// right after (IGame_Level::Load), so doing it one model at a time on one thread is 156 ms of a 3 s load
+	if (model_decode::threads > 0 && sect.Data.size() > 4)
 	{
-		const CInifile::Item& item = *I;
-		dxRender_Visual* V = Create(item.first.c_str());
-		Delete(V,FALSE);
+		for (CInifile::SectCIt I = sect.Data.begin(); I != sect.Data.end(); I++)
+			model_decode::queue((*I).first.c_str(), model_decode::prio_backlog);
+		model_decode::wait_idle();
+	}
+	else
+	{
+		for (CInifile::SectCIt I = sect.Data.begin(); I != sect.Data.end(); I++)
+		{
+			const CInifile::Item& item = *I;
+			dxRender_Visual* V = Create(item.first.c_str());
+			Delete(V,FALSE);
+		}
 	}
 	Logging(TRUE);
 }
