@@ -221,6 +221,16 @@ dxRender_Visual* CModelPool::Instance_Register(LPCSTR N, dxRender_Visual* V)
 }
 
 
+// Sets the flag for the duration of one base model load. A plain "= false ... = true" pair leaves it stuck
+// on false when the load bails out early (a model that is not in the gamedata), and then every later
+// CreateChild on that thread hands out the shared child instead of a copy of its own.
+struct allow_children_scope_t
+{
+	BOOL prev;
+	explicit allow_children_scope_t(BOOL v) : prev(t_allow_children_duplicate) { t_allow_children_duplicate = v; }
+	~allow_children_scope_t() { t_allow_children_duplicate = prev; }
+};
+
 static CModelPool* s_pool_for_decoder = nullptr;
 static void decode_thunk(LPCSTR name)
 {
@@ -351,7 +361,7 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert
 		if (0 == Base)
 		{
 			// 2. If not found
-			t_allow_children_duplicate = FALSE;
+			allow_children_scope_t allow(FALSE);
 			if (data) Base = Instance_Load(low_name, data, TRUE);
 			else Base = Instance_Load(low_name, TRUE, assert);
 			if (!Base)
@@ -359,9 +369,8 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert
 				// If not found and assert is false, return nullptr
 				return nullptr;
 			}
-			t_allow_children_duplicate = TRUE;
 #ifdef _EDITOR
-			if (!Base)		return 0;
+			if (!Base) return 0;
 #endif
 		}
 		// 3. If found - return (cloned) reference
@@ -569,9 +578,24 @@ void CModelPool::Prefetch()
 
 void CModelPool::Prefetch_One(LPCSTR N, bool assert)
 {
-	dxRender_Visual* V = Create(N, 0, assert);
-	if (V)
-		Delete(V,FALSE);
+	// Decode the base model only. Going through Create() would make a duplicate, park it in the Pool and
+	// hand it out to a later spawn - and Delete() on a worker thread touches Registry, Departs the visual
+	// and resets its shaders/textures while the main thread is walking the same structures. The spawn
+	// duplicates the base exactly as it would have without any prefetch, so nothing is lost by skipping
+	// the pool here.
+	string_path low_name;
+	if (!N || !*N) return;
+	VERIFY(xr_strlen(N) < sizeof(low_name));
+	xr_strcpy(low_name, N);
+	strlwr(low_name);
+	if (strext(low_name)) *strext(low_name) = 0;
+
+	if (Instance_Find(low_name)) return;
+
+	allow_children_scope_t allow(FALSE);
+	dxRender_Visual* V = Instance_Load(low_name, TRUE, assert);
+	if (!V && assert)
+		Msg("! [model decode] no model for %s", low_name);
 }
 
 bool CModelPool::Exists(LPCSTR N, bool no_prefetch)
