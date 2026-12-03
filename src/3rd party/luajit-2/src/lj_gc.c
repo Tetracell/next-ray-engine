@@ -1070,6 +1070,11 @@ int lj_gc_xr_finalize(lua_State *L, int budget_us)
     if ((n & 7) == 0 && gc_xr_us() >= end)
       break;
   }
+  /* The phase ended here, not in gc_step: without its threshold the next cycle starts at the first check of
+     LUA_GCXRDUE (the threshold is left at total + GCSTEPSIZE by the step that reached GCSfinalize), i.e. one full
+     mark/sweep/separate per frame, as long as there is a finalizer to run (in GAMMA there always is). */
+  if (g->gc.state == GCSpause)
+    g->gc.threshold = (g->gc.estimate/100) * g->gc.pause;
   g->vmstate = ostate;
   return n;
 }
