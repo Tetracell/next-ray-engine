@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "physics_holders.h"
 #include "../xrEngine/gamemtllib.h"
 #include "level.h"
 #include "gamepersistent.h"
@@ -176,10 +177,19 @@ static void play_object(dxGeomUserData* data, SGameMtlPair* mtl_pair, const dCon
 
 	CPHSoundPlayer* sp = nullptr;
 
+	// A geom can outlive the object its user data names (geoms are moved between shells, and nothing clears the
+	// back-reference when a holder dies), and the freed block's storage gets recycled - so a null check or an
+	// address range check proves nothing. Ask the registry of holders that actually exist.
+	if (!physics_holders::alive(data->ph_ref_object))
+	{
+		Msg("! [physics] contact callback for a dead object: data %p, ref object %p", (void*)data,
+		    (void*)data->ph_ref_object);
+		return;
+	}
+
 	try
 	{
-        if (data->ph_ref_object)
-		    sp = data->ph_ref_object->ObjectPhSoundPlayer();
+		sp = data->ph_ref_object->ObjectPhSoundPlayer();
 	}
 	catch (...)
 	{

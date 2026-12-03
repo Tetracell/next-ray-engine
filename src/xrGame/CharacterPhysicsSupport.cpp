@@ -1078,6 +1078,10 @@ void CCharacterPhysicsSupport::AddActiveWeaponCollision()
 		weapon_element->remove_geom(g);
 		g->set_bone_id(weapon_attach_bone->m_SelfID);
 		weapon_attach_bone->add_geom(g);
+		// The geom now lives in the corpse's arm: its user data still named the weapon as the physics ref object,
+		// and this throwaway weapon shell is destroyed right below. Once the weapon object goes away the arm geoms
+		// keep a dangling ref, and their contact callbacks read the freed object (that is the -1 crash).
+		g->set_ref_object(&m_EntityAlife);
 		//g->dbg_draw( 0.01f, D3DCOLOR_XRGB( 0, 255, 0 ), Flags32() );
 	}
 	m_weapon_attach_bone = weapon_attach_bone;

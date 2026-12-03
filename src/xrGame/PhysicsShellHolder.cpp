@@ -18,19 +18,47 @@
 #include "characterphysicssupport.h"
 #include "phmovementcontrol.h"
 #include "physics_shell_animated.h"
+#include "physics_holders.h"
 #include "phcollisiondamagereceiver.h"
 #include "../xrEngine/iphysicsshell.h"
 #include "script_attachment_manager.h"
 #ifdef	DEBUG
 #include "../xrengine/objectdump.h"
 #endif
+namespace physics_holders
+{
+	static std::mutex s_lock;
+	static std::unordered_set<const IPhysicsShellHolder*> s_live;
+
+	void add(const IPhysicsShellHolder* p)
+	{
+		std::lock_guard<std::mutex> g(s_lock);
+		s_live.insert(p);
+	}
+
+	void remove(const IPhysicsShellHolder* p)
+	{
+		std::lock_guard<std::mutex> g(s_lock);
+		s_live.erase(p);
+	}
+
+	bool alive(const IPhysicsShellHolder* p)
+	{
+		if (!p) return false;
+		std::lock_guard<std::mutex> g(s_lock);
+		return s_live.find(p) != s_live.end();
+	}
+}
+
 CPhysicsShellHolder::CPhysicsShellHolder()
 {
 	init();
+	physics_holders::add(this);
 }
 
 CPhysicsShellHolder::~CPhysicsShellHolder()
 {
+	physics_holders::remove(this);
 	VERIFY(!m_pPhysicsShell);
 	//#ifndef MASTER_GOLD
 	//R_ASSERT( !m_pPhysicsShell );

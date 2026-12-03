@@ -583,7 +583,8 @@ void CPHShell::Enable()
 void CPHShell::set_PhysicsRefObject(IPhysicsShellHolder* ref_object)
 {
 	if (elements.empty()) return;
-	if ((*elements.begin())->PhysicsRefObject() == ref_object) return;
+	// No early-out on element 0: with elements moved between shells (split/merge, weapon geoms adopted by a
+	// corpse) the first element is not a reliable sample of the rest, and skipping the fix leaves stale owners.
 	ELEMENT_I i;
 	for (i = elements.begin(); elements.end() != i; ++i)
 	{
