@@ -10,6 +10,7 @@
 #endif // #ifndef _EDITOR
 
 #include "fbasicvisual.h"
+#include "../../xrCore/model_decode.h"
 #include "../../xrEngine/fmesh.h"
 #include "dxRenderDeviceRender.h"
 
@@ -45,7 +46,9 @@ void dxRender_Visual::Load(const char* N, IReader* data, u32)
 	dbg_name = N;
 	dbg_id = 1;
 	skinning = Engine.External.GetSkinningMode();
-	hud = ::Render->hud_loading;
+	// hud_loading is a plain bool the main thread flips around hud loads. A decode worker never loads hud
+	// visuals, and reading that global while it is being flipped is how a world model ends up flagged hud.
+	hud = model_decode::on_main_thread() ? ::Render->hud_loading : false;
 
 	// header
 	VERIFY(data);
@@ -167,12 +170,18 @@ void dxRender_Visual::SetShaderTexture(LPCSTR s_shader, LPCSTR s_texture)
 		dbg_texture = s_texture;
 	}
 
+	// Both of these are read by the compiler below (C.HudElement, the _CreateVS cache key), and both are
+	// engine-wide. Hold the shader creation lock across set -> create -> restore, or a second thread compiling
+	// its own visual in that window picks up this one's hud flag and gets the hud blender for a world model.
+	xrCriticalSectionGuard g(shaderCreate_cs);
+	const int prev_skinning = Engine.External.GetSkinningMode();
 	Engine.External.SetSkinningMode(skinning);
-    	bool prev_hud = ::Render->hud_loading;
-    	::Render->hud_loading = hud;
-    	if (shader) DEV->PinShader(shader);
-    	shader.create(*dbg_shader, *dbg_texture);
-    	::Render->hud_loading = prev_hud;
+	bool prev_hud = ::Render->hud_loading;
+	::Render->hud_loading = hud;
+	if (shader) DEV->PinShader(shader);
+	shader.create(*dbg_shader, *dbg_texture);
+	::Render->hud_loading = prev_hud;
+	Engine.External.SetSkinningMode(prev_skinning);
 }
 
 void dxRender_Visual::ResetShaderTexture()

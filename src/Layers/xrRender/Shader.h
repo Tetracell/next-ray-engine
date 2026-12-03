@@ -6,6 +6,10 @@
 #define SHADER__INCLUDED_
 #pragma once
 
+// serialises shader creation; also held around the hud/skinning globals the compiler reads
+extern xrCriticalSection shaderCreate_cs;
+
+
 #include "r_constants.h"
 #include "../../xrCore/xr_resource.h"
 
