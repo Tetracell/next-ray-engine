@@ -17,6 +17,18 @@ bool xrServer::Process_event_reject(NET_Packet& P, const ClientID sender, const 
 	{
 		Msg("! ERROR on rejecting: entity not found. parent_id = [%d], entity_id = [%d], frame = [%d].", id_parent,
 		    id_entity, Device.dwFrame);
+		// A rejected entity is a destroyed object: name the container and what is still in it, so a crash
+		// later in the frame can be tied back to a specific desync instead of a bare id.
+		if (e_parent)
+		{
+			Msg("!   parent [%d] %s, %u children:", id_parent, e_parent->s_name.c_str(),
+			    u32(e_parent->children.size()));
+			for (u16 id : e_parent->children)
+			{
+				CSE_Abstract* c = game->get_entity_from_eid(id);
+				Msg("!     child [%d] %s", id, c ? c->s_name.c_str() : "<gone>");
+			}
+		}
 		return false;
 	}
 
