@@ -339,7 +339,8 @@ void resolve_main(LPCSTR name)
 
 bool on_main_thread()
 {
-	return std::this_thread::get_id() == s_main;
+	// before the first reset() s_main matches no thread; nothing is decoding then, so every thread is the main one
+	return s_main == std::thread::id() || std::this_thread::get_id() == s_main;
 }
 
 bool covered(LPCSTR name)
