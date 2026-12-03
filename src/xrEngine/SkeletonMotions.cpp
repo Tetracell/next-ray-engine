@@ -295,31 +295,50 @@ motions_container::~motions_container()
 
 bool motions_container::has(shared_str key)
 {
+	xrCriticalSectionGuard g(&cs);
 	return (container.find(key) != container.end());
 }
 
 motions_value* motions_container::dock(shared_str key, IReader* data, vecBones* bones)
 {
-	motions_value* result = 0;
-	SharedMotionsMapIt I = container.find(key);
-	if (I != container.end()) result = I->second;
-	if (0 == result)
 	{
-		// loading motions
-		VERIFY(data);
-		result = xr_new<motions_value>();
-		result->m_dwReference = 0;
-		BOOL bres = result->load(key.c_str(), data, bones);
-		if (bres)
-			container.insert(mk_pair(key, result));
-		else
-			xr_delete(result);
+		xrCriticalSectionGuard g(&cs);
+		SharedMotionsMapIt I = container.find(key);
+		if (I != container.end())
+			return I->second;
 	}
-	return result;
+
+	// Not docked yet: parse outside the lock (tens of ms for a big OMF), then publish under it
+	VERIFY(data);
+	if (!data)
+		return 0;
+
+	motions_value* fresh = xr_new<motions_value>();
+	fresh->m_dwReference = 0;
+	if (!fresh->load(key.c_str(), data, bones))
+	{
+		xr_delete(fresh);
+		return 0;
+	}
+
+	{
+		xrCriticalSectionGuard g(&cs);
+		SharedMotionsMapIt I = container.find(key);
+		if (I != container.end())
+		{
+			// another thread docked the same set while we were parsing ours
+			motions_value* other = I->second;
+			xr_delete(fresh);
+			return other;
+		}
+		container.insert(mk_pair(key, fresh));
+	}
+	return fresh;
 }
 
 void motions_container::clean(bool force_destroy)
 {
+	xrCriticalSectionGuard g(&cs);
 	SharedMotionsMapIt it = container.begin();
 	SharedMotionsMapIt _E = container.end();
 	if (force_destroy)
@@ -361,7 +380,7 @@ void motions_container::dump()
 	for (u32 k = 0; it != _E; k++, it++)
 	{
 		sz += it->second->mem_usage();
-		Msg("#%3d: [%3d/%5d Kb] - %s", k, it->second->m_dwReference, it->second->mem_usage() / 1024, it->first.c_str());
+		Msg("#%3d: [%3d/%5d Kb] - %s", k, u32(it->second->m_dwReference), it->second->mem_usage() / 1024, it->first.c_str());
 	}
 	Msg("--- items: %d, mem usage: %d Kb ", container.size(), sz / 1024);
 	Log("--- motion container --- end.");

@@ -223,7 +223,7 @@ struct ENGINE_API motions_value
 	xr_unordered_flat_map<const void*, u16> m_cycle_index;
 	accel_map m_fx; // motion data itself (shared)
 	CPartition m_partition; // partition
-	u32 m_dwReference;
+	xr_atomic_u32 m_dwReference;
 	BoneMotionMap m_motions;
 	MotionDefVec m_mdefs;
 
@@ -249,6 +249,9 @@ class ENGINE_API motions_container
 {
 	DEFINE_MAP(shared_str, motions_value*, SharedMotionsMap, SharedMotionsMapIt);
 	SharedMotionsMap container;
+	// decode workers load OMFs concurrently, and several models share one motion set - the map and the
+	// reference count below are touched by all of them
+	xrCriticalSection cs;
 public:
 	motions_container();
 	~motions_container();
