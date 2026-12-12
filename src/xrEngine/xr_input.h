@@ -160,6 +160,7 @@ public:
 	void DeactivateSoft();
 
 	IInputReceiver* CurrentIR();
+	IInputReceiver* ReceiverBelow(IInputReceiver* p);
 
 public:
 	void exclusive_mode(const bool& exclusive);

@@ -14,6 +14,7 @@ protected:
 	ref_sound m_global_sound;
 	xr_deque<CUISequenceItem*> m_sequencer_items;
 
+	IInputReceiver* ForwardTarget();
 	CUISequenceItem* GetNextItem();
 	shared_str m_start_lua_function;
 	shared_str m_stop_lua_function;
@@ -21,7 +22,6 @@ protected:
 public:
 	// The playing item keeps the input; otherwise it goes on to the receiver before (the level)
 	bool GrabInput();
-	IInputReceiver* m_pStoredInputReceiver;
 	CUISequencer();
 	void Start(LPCSTR tutor_name);
 	void Stop();
