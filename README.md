@@ -1,3 +1,19 @@
+# Changes in this fork (Tetracell/next-ray-engine)
+
+This fork follows [Ozicom23/next-ray-engine](https://github.com/Ozicom23/next-ray-engine) **v0.3.0** (`1206b765`, DX11
+only). The fork's earlier work (a DX12 and neXt-Ray upscaler era branch from `d67044cf6`) is the fork's master before
+this rebase (`73c4675c`); most of it is now upstream or no longer applies, since v0.3.0 removed the DX12 renderer and neXt-Ray's
+own upscaler (Screen Space Shaders 24 upscales instead).
+
+Changes on top of v0.3.0:
+
+- **Sampler states keep the previous variant across anisotropy and mip bias switches** (after
+  [brodrigz/xray-monolith](https://github.com/brodrigz/xray-monolith) `777c5220d`).
+
+Everything below the line is Ozicom23's README, unedited.
+
+---
+
 <p align="center"><img src="docs/splash.png" width="500" alt="neXt-Ray x64"></p>
 
 <p align="center"><a href="https://ko-fi.com/ozicom23"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a></p>
