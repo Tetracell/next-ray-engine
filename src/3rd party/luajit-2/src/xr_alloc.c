@@ -19,7 +19,11 @@ extern PNTAVM ntavm;
 // Луаджит выделяет память кусками, кратными 128К
 // Поэтому сделаю два пула по эти размеры
 #define CHUNK_SIZE (64 * 1024)
-#define CHUNK_COUNT 8192
+// 16384 chunks = 1 GB (was 8192 = 512 MB: with a large GAMMA modlist the heap reached ~390 MB of garbage
+// right after a load, and a DXML reparse on top ran the pool dry, "LUA error: not enough memory").
+// If the low 2 GB has no room for 1 GB, XR_INIT halves the pool down to the old 512 MB.
+#define CHUNK_COUNT 16384
+#define CHUNK_COUNT_MIN 8192
 
 #define CHUNKS_FROM_SIZE(x) ((x + CHUNK_SIZE - 1) / CHUNK_SIZE)
 
@@ -39,14 +43,25 @@ void XR_INIT()
 {
 	if (inited)
 		return;
-	g_heap = NULL;
-	size_t size = CHUNK_SIZE * CHUNK_COUNT;
-	long st = ntavm(INVALID_HANDLE_VALUE, &g_heap, NTAVM_ZEROBITS, &size,
-	                MEM_RESERVE|MEM_COMMIT, PAGE_READWRITE);
+	int count = CHUNK_COUNT;
+	long st;
+	for (;;)
+	{
+		size_t size = (size_t)CHUNK_SIZE * count;
+		g_heap = NULL;
+		st = ntavm(INVALID_HANDLE_VALUE, &g_heap, NTAVM_ZEROBITS, &size,
+		           MEM_RESERVE|MEM_COMMIT, PAGE_READWRITE);
+		if (st >= 0 && g_heap)
+			break;
+		if (count <= CHUNK_COUNT_MIN)
+			break;
+		count /= 2;
+	}
 
-	for (int i = 0; i < CHUNK_COUNT; i++)
+	// The map's end marker sits after the chunks we got, so find_free never hands out more
+	for (int i = 0; i < count; i++)
 		g_heapMap[i] = 'x';
-	g_heapMap[CHUNK_COUNT] = 0;
+	g_heapMap[count] = 0;
 	g_firstFreeChunk = g_heapMap;
 
 #ifdef DEBUG_MEM	
