@@ -10,5 +10,6 @@ void* XR_MMAP(size_t size);
 void XR_DESTROY(void* p, size_t size);
 
 void XR_EARLY_INIT();
+void XR_STATS(int* total, int* used, int* largest_free);
 
 #endif

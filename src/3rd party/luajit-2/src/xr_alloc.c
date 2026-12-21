@@ -28,6 +28,7 @@ extern PNTAVM ntavm;
 #define CHUNKS_FROM_SIZE(x) ((x + CHUNK_SIZE - 1) / CHUNK_SIZE)
 
 static int inited = 0;
+static int g_chunkCount = 0;
 void* g_heap;
 char g_heapMap[CHUNK_COUNT + 1];
 char* g_firstFreeChunk;
@@ -63,6 +64,7 @@ void XR_INIT()
 		g_heapMap[i] = 'x';
 	g_heapMap[count] = 0;
 	g_firstFreeChunk = g_heapMap;
+	g_chunkCount = (st >= 0 && g_heap) ? count : 0;
 
 #ifdef DEBUG_MEM	
 	sprintf(buf, "XR_INIT create_block %p result=%X\r\n", g_heap, st);
@@ -161,4 +163,26 @@ void dump_map(void* ptr, size_t size, char c)
 	}
 	OutputDebugString("--------------------------------------------------------------------------------------------------------------------------------\r\n");
 #endif
+}
+
+// Pool use in 64 KB chunks: total, in use, and the longest free run (the biggest block LuaJIT can still get)
+void XR_STATS(int* total, int* used, int* largest_free)
+{
+	int u = 0, run = 0, best = 0;
+	for (int i = 0; i < g_chunkCount; i++)
+	{
+		if (g_heapMap[i] == 'x')
+		{
+			if (++run > best)
+				best = run;
+		}
+		else
+		{
+			run = 0;
+			u++;
+		}
+	}
+	*total = g_chunkCount;
+	*used = u;
+	*largest_free = best;
 }

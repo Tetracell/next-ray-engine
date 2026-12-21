@@ -500,13 +500,26 @@ static int profile_clock_us(lua_State* L)
 	return 1;
 }
 
+extern "C" void XR_STATS(int* total, int* used, int* largest_free);
+void log_lua_pool(LPCSTR when)
+{
+	int total, used, largest;
+	XR_STATS(&total, &used, &largest);
+	// 64 KB chunks: 16 to a MB
+	Msg("* [Lua pool] %s: %d of %d MB in use, largest free block %d MB", when, used / 16, total / 16, largest / 16);
+}
+
 void CScriptStorage::reinit()
 {
 #ifdef XRGAME_EXPORTS
 	mod_cost::load_reset();
 #endif
 	if (m_virtual_machine)
+	{
+		log_lua_pool("before closing the old Lua state");
 		lua_close(m_virtual_machine);
+		log_lua_pool("after closing it");
+	}
 	
 #ifdef USE_GSC_MEM_ALLOC
     m_virtual_machine = lua_newstate(lua_alloc, NULL);
@@ -515,6 +528,7 @@ void CScriptStorage::reinit()
 #endif //-USE_GSC_MEM_ALLOC
 	if (m_virtual_machine)
 		luaJIT_gc_udhint(m_virtual_machine); // GC userdata walk hints go to the game state
+	log_lua_pool("new Lua state");
 
 	if (!m_virtual_machine)
 	{

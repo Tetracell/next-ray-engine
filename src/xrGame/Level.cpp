@@ -1523,6 +1523,17 @@ int CLevel::LuaGC()
     lua_gc(L, LUA_GCXRDEFER, psLua_ParallelGC_Paced);
     if (Device.LuaGCCount == 1) // the frame's first call
     {
+        // Once a minute: the Lua heap next to the pool it lives in, to tell a growing heap from a pool that does not
+        // get memory back
+        static u32 s_pool_log_ms = 0;
+        if (Device.dwTimeGlobal - s_pool_log_ms >= 60000)
+        {
+            s_pool_log_ms = Device.dwTimeGlobal;
+            extern void log_lua_pool(LPCSTR when);
+            string64 when;
+            xr_sprintf(when, "in play, Lua heap %d MB", lua_gc(L, LUA_GCCOUNT, 0) / 1024);
+            log_lua_pool(when);
+        }
         static int pause_set = 0;
         if (psLua_GCPause && psLua_GCPause != pause_set)
         {

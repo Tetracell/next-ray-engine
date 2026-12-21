@@ -232,6 +232,12 @@ void CScriptEngine::lua_error(lua_State* L)
 		}
 	}
 
+	{
+		extern void log_lua_pool(LPCSTR when);
+		LPCSTR e = lua_tostring(L, -1);
+		if (e && strstr(e, "not enough memory"))
+			log_lua_pool("out of Lua memory");
+	}
 	auto error_str = make_string("\n%s\n\nLUA error: %s\n\nCheck log for details", lua_error_line.c_str(), lua_tostring(L, -1));
 	LPCSTR error_msg = error_str.c_str();
 
