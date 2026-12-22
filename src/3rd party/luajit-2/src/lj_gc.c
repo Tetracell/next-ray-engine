@@ -1164,6 +1164,23 @@ void lj_gc_barriertrace(global_State *g, uint32_t traceno)
 /* -- Allocator ----------------------------------------------------------- */
 
 /* Call pluggable memory allocator to allocate or resize a fragment. */
+/* neXt-Ray: report each new high of the Lua memory pool (xr_alloc.c), from the allocation that made it, so the game
+   can log who allocates. Off until the game sets the callback; above 160 MB, at most once per 16 MB of growth. */
+extern int g_xr_usedChunks;
+void (*lj_xr_peak_cb)(lua_State *L, int used_mb, int vmstate) = NULL;
+static int lj_xr_peak_mark = 160 * 16;
+static int lj_xr_peak_inside = 0;
+void lj_xr_peak_reset(void) { lj_xr_peak_mark = 160 * 16; }
+static LJ_AINLINE void xr_peak_check(lua_State *L)
+{
+  if (lj_xr_peak_cb && !lj_xr_peak_inside && g_xr_usedChunks >= lj_xr_peak_mark + 256) {
+    lj_xr_peak_mark = g_xr_usedChunks;
+    lj_xr_peak_inside = 1;
+    lj_xr_peak_cb(L, g_xr_usedChunks / 16, (int)G(L)->vmstate);
+    lj_xr_peak_inside = 0;
+  }
+}
+
 void *lj_mem_realloc(lua_State *L, void *p, MSize osz, MSize nsz)
 {
   global_State *g = G(L);
@@ -1174,6 +1191,8 @@ void *lj_mem_realloc(lua_State *L, void *p, MSize osz, MSize nsz)
   lua_assert((nsz == 0) == (p == NULL));
   lua_assert(checkptr32(p));
   g->gc.total = (g->gc.total - osz) + nsz;
+  if (nsz > osz)
+    xr_peak_check(L);
 #if LJ_HASPROFILE
   if (lj_allocprof_active && nsz > osz)
     lj_allocprof_pending += (uint64_t)(nsz - osz);
@@ -1190,6 +1209,7 @@ void * LJ_FASTCALL lj_mem_newgco(lua_State *L, MSize size)
     lj_err_mem(L);
   lua_assert(checkptr32(o));
   g->gc.total += size;
+  xr_peak_check(L);
   setgcrefr(o->gch.nextgc, g->gc.root);
   setgcref(g->gc.root, o);
   newwhite(g, o);

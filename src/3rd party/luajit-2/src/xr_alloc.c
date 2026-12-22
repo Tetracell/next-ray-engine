@@ -29,6 +29,7 @@ extern PNTAVM ntavm;
 
 static int inited = 0;
 static int g_chunkCount = 0;
+int g_xr_usedChunks = 0;  /* chunks handed out now (lj_gc.c reports new highs) */
 void* g_heap;
 char g_heapMap[CHUNK_COUNT + 1];
 char* g_firstFreeChunk;
@@ -86,6 +87,7 @@ void* XR_MMAP(size_t size)
 		ptr = (char*)g_heap + CHUNK_SIZE * (s - g_heapMap);
 		for (int i = 0; i < chunks; i++)
 			s[i] = 'a';
+		g_xr_usedChunks += chunks;
 		if (s == g_firstFreeChunk)
 			g_firstFreeChunk = find_free(1);
 	}
@@ -109,6 +111,7 @@ void XR_DESTROY(void* ptr, size_t size)
 	int count = CHUNKS_FROM_SIZE(size);
 	for (int i = 0; i < count; i++)
 		s[i] = 'x';
+	g_xr_usedChunks -= count;
 	if (s < g_firstFreeChunk || !g_firstFreeChunk)
 		g_firstFreeChunk = s;
 #ifdef DEBUG_MEM	

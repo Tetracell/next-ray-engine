@@ -509,6 +509,38 @@ void log_lua_pool(LPCSTR when)
 	Msg("* [Lua pool] %s: %d of %d MB in use, largest free block %d MB", when, used / 16, total / 16, largest / 16);
 }
 
+extern "C" void (*lj_xr_peak_cb)(lua_State* L, int used_mb, int vmstate);
+extern "C" void lj_xr_peak_reset(void);
+static DWORD s_lua_pool_thread = 0;
+// A new high of the Lua pool: where the allocation came from. Only the debug API's frame walk (it allocates nothing),
+// only on the thread that runs the scripts and only in the interpreter or a C function: in JIT code, the recorder or the
+// collector the frames are not in a state to walk
+static void lua_pool_peak(lua_State* L, int used_mb, int vmstate)
+{
+	string1024 where;
+	where[0] = 0;
+	const bool walkable = vmstate == ~0 /* interpreter */ || vmstate == ~1 /* C function */;
+	if (GetCurrentThreadId() != s_lua_pool_thread)
+		xr_strcpy(where, "(another thread)");
+	else if (!walkable)
+		xr_sprintf(where, "(not walkable, vm state %d)", vmstate);
+	else
+	{
+		lua_Debug ar;
+		for (int level = 0; level < 10 && lua_getstack(L, level, &ar); ++level)
+		{
+			if (!lua_getinfo(L, "Sl", &ar))
+				break;
+			if (ar.currentline < 0)
+				continue; // C frames
+			string256 frame;
+			xr_sprintf(frame, "%s%s:%d", where[0] ? " <- " : "", ar.short_src, ar.currentline);
+			xr_strcat(where, frame);
+		}
+	}
+	Msg("* [Lua pool] new high %d MB, Lua heap %d MB: %s", used_mb, lua_gc(L, LUA_GCCOUNT, 0) / 1024, where);
+}
+
 void CScriptStorage::reinit()
 {
 #ifdef XRGAME_EXPORTS
@@ -529,6 +561,9 @@ void CScriptStorage::reinit()
 	if (m_virtual_machine)
 		luaJIT_gc_udhint(m_virtual_machine); // GC userdata walk hints go to the game state
 	log_lua_pool("new Lua state");
+	s_lua_pool_thread = GetCurrentThreadId();
+	lj_xr_peak_reset();
+	lj_xr_peak_cb = lua_pool_peak;
 
 	if (!m_virtual_machine)
 	{
