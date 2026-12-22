@@ -863,10 +863,13 @@ static void atomic(global_State *g, lua_State *L)
 /* neXt-Ray: while lj_gc_xr_defer is set (LUA_GCXRDEFER) the collector works only in LUA_GCXRSTEP or a full GC: the
    engine's parallel GC steps it while the frame renders, an allocation in a script on the main thread doesn't (a step
    there marked a whole large table, 10+ ms, or ran the atomic phase, ~30 ms). Unless the heap grew past where a cycle
-   starts by the live estimate again (the parallel GC not running: loading, menus) */
+   starts by the live estimate again (the parallel GC not running: loading, menus). That limit is where a cycle would
+   start (pause% of the live estimate, 2x at the default 200), not one more estimate on top: a burst of DXML reparses
+   right after a load (map spot hooks, slaxml) piled ~600 MB of garbage on ~100 MB live before the allocations
+   stepped the collector, and ran the fixed Lua pool (xr_alloc.c) out of memory */
 #define gc_xr_deferred(g) \
   (lj_gc_xr_defer && !lj_gc_xr_inside && \
-   (uint64_t)(g)->gc.total < (uint64_t)(g)->gc.estimate * ((g)->gc.pause / 100 + 1))
+   (uint64_t)(g)->gc.total < (uint64_t)((g)->gc.estimate / 100) * (g)->gc.pause)
 
 int lj_gc_xr_defer = 0;
 int lj_gc_xr_inside = 0;
