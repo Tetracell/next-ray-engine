@@ -1,0 +1,45 @@
+-- ZoneOS (modxml_pdar_map_spots) records every map spot type's art while map_spots.xml is read. Its reader is
+-- registered when dxml_core walks the modxml_* scripts in name order, so mods sorted after it ("modxml_water_pump"
+-- from Fillable Canteens, and others) add their spot types after ZoneOS has looked. The first time the PDA map
+-- shows such a type, ZoneOS's known() re-reads the whole file through every DXML hook (a 1.25 s freeze and a few
+-- hundred MB of Lua heap on GAMMA). Moving its reader to the POST tier here (this script sorts last) lets it see
+-- every type at the load's own read, so that late read is not needed. ZoneOS keeps the late read as its fallback.
+--
+-- Does nothing when ZoneOS is not installed, is disabled, or no longer has these locals.
+
+local function upvalue(fn, wanted)
+	if type(fn) ~= "function" or not debug or not debug.getupvalue then
+		return nil, false
+	end
+	for i = 1, 64 do
+		local name, value = debug.getupvalue(fn, i)
+		if name == nil then
+			break
+		end
+		if name == wanted then
+			return value, true
+		end
+	end
+	return nil, false
+end
+
+function on_xml_read()
+	local zoneos = rawget(_G, "modxml_pdar_map_spots")
+	if type(zoneos) ~= "table" or type(zoneos.on_xml_read) ~= "function" then
+		return
+	end
+	if type(RegisterScriptCallbackPost) ~= "function" or type(UnregisterScriptCallback) ~= "function" then
+		return
+	end
+
+	-- on_xml_read() refers to its reader and sets the module's "hooked" local; known() refers to both
+	local on_read = upvalue(zoneos.on_xml_read, "on_read")
+	local hooked = upvalue(zoneos.known, "hooked")
+	if type(on_read) ~= "function" or hooked ~= true then
+		return
+	end
+
+	UnregisterScriptCallback("on_xml_read", on_read)
+	RegisterScriptCallbackPost("on_xml_read", on_read)
+	printf("* [neXt-Ray] ZoneOS map spot reader moved after the other DXML map spot hooks")
+end

@@ -422,8 +422,8 @@ function xml_object(xml_file_name, xml_string, xml_table)
 		local res = {}
 
 		xml_walk(where, function(v)
-			local el = self:getElement(v)
-			if not el then
+			-- checkElement below reads the element itself; building its table here as well only doubled the work
+			if not self:isElement(v) then
 				return
 			end
 
@@ -453,6 +453,12 @@ function xml_object(xml_file_name, xml_string, xml_table)
 		local check_table = {}
 		local arg = args
 		local v = el
+		-- A query by name rejects most elements on the name alone: compare it from the cached split before the
+		-- element's name and attribute tables are built (findElement runs this for every element of the file)
+		if arg.name and not dxml_check and v.el and v.el:sub(1, 1) == "<" then
+			local p = split_element(v.el)
+			if p and p[1] ~= arg.name then return end
+		end
 		local el = self:getElement(v)
 		if not el then return end
 
