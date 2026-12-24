@@ -955,9 +955,41 @@ local function mc_publish()
 	mc.sum, mc.peak, mc.mod_calls, mc.frames = {}, {}, {}, 0
 end
 
+-- Hitch log: with the file appdata\lua_hitch_log present, the mod cost timing runs without the overlay, and a
+-- frame whose callback and time event functions took over lua_hitch_ms (the file's first line, default 20) in all
+-- is logged with its slowest scripts and their mods: "! [Lua hitch] ...". The overlay still shows only when it is on
+local hitch_us = nil
+do
+	local f = io.open(getFS():update_path("$app_data_root$", "lua_hitch_log"), "r")
+	if f then
+		local ms = tonumber(f:read("*l") or "")
+		f:close()
+		hitch_us = (ms and ms > 0 and ms or 20) * 1000
+	end
+end
+
+local function mc_hitch(frame_us, by_script)
+	local list = {}
+	for script, us in pairs(by_script) do
+		list[#list + 1] = { script = script, us = us }
+	end
+	table.sort(list, function(a, b) return a.us > b.us end)
+	local parts = {}
+	for i = 1, math.min(#list, 5) do
+		local e = list[i]
+		if e.us < 1000 then break end
+		local mod = mc_name(e.script)
+		parts[#parts + 1] = string.format("%s %.1f ms%s", e.script, e.us / 1000,
+			mod ~= e.script .. ".script" and (" [" .. mod .. "]") or "")
+	end
+	printf("! [Lua hitch] %.1f ms in script callbacks, frame %d, game time %d: %s", frame_us / 1000, device().frame,
+		time_global(), table.concat(parts, ", "))
+end
+
 -- Once a frame (actor_on_update): on or off as the overlay is, the frame's times added up by mod
 local function mc_frame()
-	local on = get_console():get_integer("perf_overlay_mods") ~= 0
+	local overlay = get_console():get_integer("perf_overlay_mods") ~= 0
+	local on = overlay or hitch_us ~= nil
 	if on and not mc then
 		mc = { last = mc_clock(), owner = nil, scripts = {}, calls = {}, frame = {}, sum = {}, peak = {},
 			mod_calls = {}, frames = 0, publish_at = time_global_async() + 1000 }
@@ -970,14 +1002,27 @@ local function mc_frame()
 	if not mc then
 		return
 	end
+	-- The overlay turned off while the hitch log keeps timing: clear what it last showed
+	if mc.overlay and not overlay then
+		perf_mod_cost("", 0, 0)
+	end
+	mc.overlay = overlay
 	mc_switch(nil)
 	local by_mod = {}
+	local frame_us, by_script = 0, hitch_us and {}
 	for script, us in pairs(mc.frame) do
 		if us > 0 then
 			local name = mc_name(script)
 			by_mod[name] = (by_mod[name] or 0) + us
 			mc.frame[script] = 0
+			frame_us = frame_us + us
+			if by_script then
+				by_script[script] = us
+			end
 		end
+	end
+	if hitch_us and frame_us >= hitch_us then
+		mc_hitch(frame_us, by_script)
 	end
 	for script, n in pairs(mc.calls) do
 		local name = mc_name(script)
@@ -994,7 +1039,11 @@ local function mc_frame()
 	local now = time_global_async()
 	if now >= mc.publish_at then
 		mc.publish_at = now + 1000
-		mc_publish()
+		if overlay then
+			mc_publish()
+		else
+			mc.sum, mc.peak, mc.mod_calls, mc.frames = {}, {}, {}, 0
+		end
 	end
 end
 
