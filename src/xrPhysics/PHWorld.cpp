@@ -455,7 +455,7 @@ void CPHWorld::Step()
 #endif
 	dJointGroupEmpty(ContactGroup); //this is to be called after PhDataUpdate!!!-the order is critical!!!
 	ContactFeedBacks.empty();
-	ContactEffectors.empty();
+	ClearContactEffectors();
 
 }
 
@@ -486,7 +486,7 @@ void CPHWorld::StepTouch()
 	}
 	dJointGroupEmpty(ContactGroup);
 	ContactFeedBacks.empty();
-	ContactEffectors.empty();
+	ClearContactEffectors();
 }
 
 u32 CPHWorld::CalcNumSteps(u32 dTime)
