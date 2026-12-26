@@ -62,8 +62,11 @@ void CALifeGraphRegistry::setup_current_level()
 	u8 level_id = ai().game_graph().vertex(actor()->m_tGraphID)->level_id();
 
 	GameGraph::LEVEL_MAP::const_iterator I = ai().game_graph().header().levels().find(level_id);
+	R_ASSERT2(ai().game_graph().header().levels().end() != I, "Graph point level ID not found!");
+
 	Level().set_name((*I).second.name());
 	int levelid = pApp->Level_ID(*(*I).second.name(), "1.0", true);
+	R_ASSERT3(levelid >= 0, "Level is corrupted or missing (check db/levels/ archives)", *(*I).second.name());
 	static DWORD this_thread_id = 0;
 	this_thread_id = GetCurrentThreadId();
 	level_load.run([=]()
@@ -92,9 +95,7 @@ void CALifeGraphRegistry::setup_current_level()
 
 		m_temp.clear();
 	}
-	R_ASSERT2(ai().game_graph().header().levels().end() != I, "Graph point level ID not found!");
 
-	VERIFY3(levelid >= 0, "Level is corrupted or doesn't exist", *(*I).second.name());
 	ai().load(*(*I).second.name());
 }
 
