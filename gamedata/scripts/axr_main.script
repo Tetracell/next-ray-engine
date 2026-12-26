@@ -982,8 +982,9 @@ local function mc_hitch(frame_us, by_script)
 		parts[#parts + 1] = string.format("%s %.1f ms%s", e.script, e.us / 1000,
 			mod ~= e.script .. ".script" and (" [" .. mod .. "]") or "")
 	end
-	printf("! [Lua hitch] %.1f ms in script callbacks, frame %d, game time %d: %s", frame_us / 1000, device().frame,
-		time_global(), table.concat(parts, ", "))
+	-- log(string.format()): the game's printf fills in %s only
+	log(string.format("! [Lua hitch] %.1f ms in script callbacks, frame %d, game time %d: %s", frame_us / 1000,
+		device().frame, time_global(), table.concat(parts, ", ")))
 end
 
 -- Once a frame (actor_on_update): on or off as the overlay is, the frame's times added up by mod
