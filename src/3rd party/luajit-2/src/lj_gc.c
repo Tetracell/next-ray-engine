@@ -552,8 +552,14 @@ static GCRef *gc_sweep(global_State *g, GCRef *p, uint32_t lim)
 /* Check whether we can clear a key or a value slot from a table. */
 /* neXt-Ray: set while weak tables are cleared after the white flip (the userdata to be finalized separated in steps,
    GCSxrseparate): dead is the other white then, objects made since have the current one. A userdata that the separation
-   keeps for its finalizer stays, as the stock atomic phase marks those before it clears */
+   keeps for its finalizer stays, as the stock atomic phase marks those before it clears.
+   It is marked right here, with all it references (gc_xr_clearweak_all propagates), and flagged LJ_GC_XRPEND so the
+   separation still queues its finalizer. Kept unmarked (as before), the scripts could reach it through the weak table
+   while the separation ran over several frames: what they took from it (its env, a table only it held) and stored in a
+   live table was never marked, as no barrier runs after the flip, and was freed under them: the 12-26 crash, a bad
+   userdata read. With it marked, the scripts never see a dead object, as in the stock collector */
 static global_State *gc_xr_clear_g = NULL;
+#define LJ_GC_XRPEND	0x80  /* Userdata only (0x80 is cdataisv for cdata): marked early, finalizer still due */
 
 static int gc_xr_mayclear_obj(global_State *g, cTValue *o)
 {
@@ -561,8 +567,12 @@ static int gc_xr_mayclear_obj(global_State *g, cTValue *o)
   if (!isdead(g, x))
     return 0;
   if (tvisudata(o) && !isfinalized(udataV(o)) &&
-      lj_meta_fastg(g, tabref(udataV(o)->metatable), MM_gc))
-    return 0;  /* To be finalized: kept. */
+      lj_meta_fastg(g, tabref(udataV(o)->metatable), MM_gc)) {
+    x->gch.marked |= LJ_GC_XRPEND;  /* To be finalized: kept, and marked now. */
+    makewhite(g, x);
+    gc_mark(g, x);
+    return 0;
+  }
   return 1;
 }
 
@@ -744,6 +754,22 @@ static uint64_t gc_xr_us(void)
 static uint64_t gc_xr_us(void) { return 0; }
 #endif
 
+/* neXt-Ray: clear the weak tables after the flip until none are left: marking the userdata they keep for their
+   finalizers (gc_xr_mayclear_obj) can reach more weak tables */
+static size_t gc_xr_clearweak_all(global_State *g)
+{
+  size_t m = 0;
+  gc_xr_clear_g = g;
+  while (gcref(g->gc.weak)) {
+    GCobj *w = gcref(g->gc.weak);
+    setgcrefnull(g->gc.weak);
+    gc_clearweak(w);
+    m += gc_propagate_gray(g);
+  }
+  gc_xr_clear_g = NULL;
+  return m;
+}
+
 int lj_gc_xr_incsep = 0;  /* LUA_GCXRDEFER 2: GCSxrseparate */
 static int gc_xr_sep_steps = 0;  /* This cycle's atomic phase leaves the separation to GCSxrseparate. */
 static GCRef *gc_xr_sepcur;  /* GCSxrseparate: the link to the next userdata to look at. */
@@ -760,7 +786,9 @@ static size_t gc_xr_separate(global_State *g, int lim)
   while (n < lim && (o = gcref(*p)) != NULL) {
     n++;
     lj_gc_xr_udata[0]++;
-    if (!isdead(g, o) || isfinalized(gco2ud(o))) {
+    int pend = (o->gch.marked & LJ_GC_XRPEND) != 0;  /* Marked early via a weak table, still to be queued. */
+    o->gch.marked &= (uint8_t)~LJ_GC_XRPEND;
+    if ((!pend && !isdead(g, o)) || isfinalized(gco2ud(o))) {
       p = &o->gch.nextgc;  /* Nothing to do. */
     } else if (!lj_meta_fastg(g, tabref(gco2ud(o)->metatable), MM_gc)) {
       lj_gc_xr_udata[2]++;
@@ -780,18 +808,15 @@ static size_t gc_xr_separate(global_State *g, int lim)
 	setgcref(o->gch.nextgc, o);
 	setgcref(g->gc.mmudata, o);
       }
-      makewhite(g, o);  /* Kept for its finalizer, with what it references. */
-      gc_mark(g, o);
+      if (!pend) {
+	makewhite(g, o);  /* Kept for its finalizer, with what it references. */
+	gc_mark(g, o);
+      }
     }
   }
   gc_xr_sepcur = p;
   m += gc_propagate_gray(g);
-  if (gcref(g->gc.weak)) {  /* Weak tables those referenced. */
-    gc_xr_clear_g = g;
-    gc_clearweak(gcref(g->gc.weak));
-    gc_xr_clear_g = NULL;
-    setgcrefnull(g->gc.weak);
-  }
+  m += gc_xr_clearweak_all(g);  /* Weak tables those referenced. */
   g->gc.estimate = g->gc.estimate > (MSize)m ? g->gc.estimate - (MSize)m : 0;
   return (size_t)n;
 }
@@ -831,10 +856,7 @@ static void atomic(global_State *g, lua_State *L)
     g->gc.currentwhite = (uint8_t)otherwhite(g);  /* Flip current white. */
     g->strempty.marked = g->gc.currentwhite;
     t0 = gc_xr_us();
-    gc_xr_clear_g = g;
-    gc_clearweak(gcref(g->gc.weak));
-    gc_xr_clear_g = NULL;
-    setgcrefnull(g->gc.weak);
+    gc_xr_clearweak_all(g);
     lj_gc_xr_atomic_us[4] = (int)(gc_xr_us() - t0);
     setmref(g->gc.sweep, &g->gc.root);
     g->gc.estimate = g->gc.total;  /* Less what the separation keeps for finalizers. */
