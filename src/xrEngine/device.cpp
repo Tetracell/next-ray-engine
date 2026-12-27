@@ -121,6 +121,7 @@ static void dbg_freeze_camera_restore()
 	Device.mProjectCam_prev = c.project_cam_prev;
 	Device.fFOV = c.fov; Device.fASPECT = c.aspect;
 }
+int ps_mt_rain_task = 1; // the rain update as its own task, beside the particles (EngineThreading.cpp)
 BOOL mt_calc_bones_parallel = TRUE; // the bones of the models in view on all cores (EngineThreading.cpp)
 BOOL psLua_ParallelGC = TRUE;
 BOOL psLua_ParallelGC_debug = FALSE;
@@ -530,6 +531,8 @@ void CRenderDevice::on_idle()
         g_pGamePersistent->UpdateParticles();
     }
     secondary_tasks.run(&XRay::Engine::PreRenderThread);
+    if (ps_mt_rain_task)
+        secondary_tasks.run(&XRay::Engine::RainUpdateThread);
 
 	// Precache
 	if (dwPrecacheFrame)

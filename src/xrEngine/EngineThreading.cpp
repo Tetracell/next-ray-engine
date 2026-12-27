@@ -41,16 +41,24 @@ void XRay::Engine::PreRenderThread()
 	mt_timed t(mt_t_rain_particles);
 	task_stamp stamp(CRenderDevice::FrameRecord::task_pre_render);
 
-	if (g_pGamePersistent && g_pGamePersistent->pEnvironment && g_pGamePersistent->pEnvironment->eff_Rain)
-	{
-		PROF_EVENT("CEffect_Rain::UpdateItems", PROF_CAT(VFX));
-		g_pGamePersistent->pEnvironment->eff_Rain->UpdateItems();
-	}
+	// mt_rain_task 1: the rain runs as a task of its own (RainUpdateThread), so the particles, which the main thread
+	// waits for in "Particles Wait", no longer start behind the rain's ray casts
+	if (!ps_mt_rain_task)
+		RainUpdateThread();
 
 	if (g_pGamePersistent && Device.ParticleWorkerCallback)
 	{
 		PROF_EVENT("Process Particles", PROF_CAT(VFX));
 		Device.ParticleWorkerCallback();
+	}
+}
+
+void XRay::Engine::RainUpdateThread()
+{
+	if (g_pGamePersistent && g_pGamePersistent->pEnvironment && g_pGamePersistent->pEnvironment->eff_Rain)
+	{
+		PROF_EVENT("CEffect_Rain::UpdateItems", PROF_CAT(VFX));
+		g_pGamePersistent->pEnvironment->eff_Rain->UpdateItems();
 	}
 }
 
