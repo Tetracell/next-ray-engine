@@ -31,7 +31,7 @@ All on by default, same image.
 
 | Command | Default | |
 |---|---|---|
-| `lua_parallel_gc_paced` | 1 | Lua garbage collector: 0 as Modded Exes, 1 paced in the background, 2 also finalizers split (testing) |
+| `lua_parallel_gc_paced` | 1 | Lua garbage collector: 0 as Modded Exes, 1 paced in the background, 2 (finalizers split) disabled for now: it crashed in testing |
 | `lua_gc_finalize_us` | 1000 | time per frame for finalizers (µs) |
 | `lua_gc_pause` | 0 | Lua GC pause, 0 = the scripts' choice |
 | `alife_scheduled_budget_ms` | 5 | A-Life time per frame; the rest moves to the next frames (0 off) |

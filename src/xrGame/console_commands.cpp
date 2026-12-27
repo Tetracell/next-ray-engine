@@ -2985,7 +2985,9 @@ void CCC_RegisterCommands()
 	CMD4(CCC_Integer, "lua_parallel_gc_call_amount", &psLua_ParallelGC_CallAmount, 1, 50);
 	CMD4(CCC_Integer, "lua_parallel_gc_debug", &psLua_ParallelGC_debug, 0, 1);
 	CMD4(CCC_Integer, "lua_parallel_gc", &psLua_ParallelGC, 0, 1);
-	CMD4(CCC_Integer, "lua_parallel_gc_paced", &psLua_ParallelGC_Paced, 0, 2);
+	// 2 (the finalizers' userdata separation in steps, GCSxrseparate) is off until its crash is fixed: Tom's 12-26
+	// session crashed inside its step reading a bad userdata. A saved 2 is refused and the default 1 stays
+	CMD4(CCC_Integer, "lua_parallel_gc_paced", &psLua_ParallelGC_Paced, 0, 1);
 	CMD4(CCC_Integer, "lua_gc_pause", &psLua_GCPause, 0, 1000);
 	CMD4(CCC_Integer, "lua_gc_finalize_us", &psLua_GCFinalizeUs, 100, 20000);
 	CMD4(CCC_Float, "alife_scheduled_budget_ms", &g_alife_scheduled_budget_ms, 0.f, 100.f);
