@@ -1358,8 +1358,6 @@ void start_tutorial(LPCSTR name)
 
 	g_tutorial = xr_new<CUISequencer>();
 	g_tutorial->Start(name);
-	if (g_tutorial2)
-		g_tutorial->m_pStoredInputReceiver = g_tutorial2->m_pStoredInputReceiver;
 }
 
 void stop_tutorial()
@@ -2923,6 +2921,7 @@ void update_pda_news_from_uiwindow(CUIWindow* CUIWindowPItem) {
 	auto news = pItem->getNews();
 	if (!news) {
 		Msg("![update_pda_news_from_uiwindow] cannot get news from pItem");
+		return;
 	}
 
 	GAME_NEWS_VECTOR& news_vector = Actor()->game_news_registry->registry().objects();

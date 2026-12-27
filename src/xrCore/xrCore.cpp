@@ -130,6 +130,7 @@ void xrCore::_initialize(LPCSTR _ApplicationName, xrLogger::LogCallback cb, BOOL
 		cmdlineTxt.close();
 
 		xrParams::LoadParams();
+		CPU::ApplyAffinity(CPU::ID, !Core.ParamsData.test(ECoreParams::cpu_affinity));
 	}
 	if (init_fs)
 	{
