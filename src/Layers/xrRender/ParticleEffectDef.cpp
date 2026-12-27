@@ -16,6 +16,7 @@ using namespace PAPI;
 using namespace PS;
 
 extern float ps_particle_update_coeff;
+extern int ps_r__particle_collision_mt;
 
 //------------------------------------------------------------------------------
 // class CParticleEffectDef
@@ -130,10 +131,69 @@ void CPEDef::ExecuteAnimate(Particle* particles, u32 p_cnt, float dt)
 	}
 }
 
+#ifndef _EDITOR
+namespace
+{
+	// First static ray per particle, cast in parallel before the serial pass.
+	struct CollisionPrepick
+	{
+		float range; // hit distance, or < 0 when nothing was hit
+		int element;
+	};
+
+	thread_local xr_vector<CollisionPrepick> s_collision_prepick;
+}
+#endif
+
 void CPEDef::ExecuteCollision(PAPI::Particle* particles, u32 p_cnt, float dt, CParticleEffect* owner,
                               CollisionCallback cb)
 {
 	pVector pt, n;
+
+#ifndef _EDITOR
+	PROF_EVENT("CPEDef::ExecuteCollision", PROF_CAT(VFX));
+	const bool dyn = !!m_Flags.is(dfCollisionDyn);
+
+	// Static ray casts only read the level mesh and keep their scratch data per thread,
+	// so the first one for every particle can run on the worker pool. Hits, removal,
+	// callbacks, dynamic objects and the bounce re-cast stay in the serial pass below,
+	// in the same order as before.
+	xr_vector<CollisionPrepick>& prepick = s_collision_prepick;
+	const bool use_prepick = ps_r__particle_collision_mt && p_cnt >= 16;
+	if (use_prepick)
+	{
+		prepick.resize(p_cnt);
+		CObjectSpace& space = g_pGameLevel->ObjectSpace;
+		const u32 chunk = 16;
+		const u32 chunks = (p_cnt + chunk - 1) / chunk;
+		xr_parallel_for(0u, chunks, [&](u32 c)
+		{
+			const u32 end = std::min(p_cnt, (c + 1) * chunk);
+			for (u32 i = c * chunk; i < end; i++)
+			{
+				const Particle& m = particles[i];
+				CollisionPrepick& out = prepick[i];
+				out.range = -1.f;
+				out.element = -1;
+
+				Fvector dir;
+				dir.sub(m.pos, m.posB);
+				const float dist = dir.magnitude();
+				if (dist < EPS)
+					continue;
+				dir.div(dist);
+
+				collide::rq_result RQ;
+				if (space.RayPick(m.posB, dir, dist, collide::rqtStatic, RQ, nullptr))
+				{
+					out.range = RQ.range;
+					out.element = RQ.element;
+				}
+			}
+		});
+	}
+#endif
+
 	// Must traverse list in reverse order so Remove will work
 	for (int i = p_cnt - 1; i >= 0; i--)
 	{
@@ -154,8 +214,33 @@ void CPEDef::ExecuteCollision(PAPI::Particle* particles, u32 p_cnt, float dt, CP
 				if (Tools->RayPick(m.posB,dir,dist,&pt,&n)){
 #else
 				collide::rq_result RQ;
-				collide::rq_target RT = m_Flags.is(dfCollisionDyn) ? collide::rqtBoth : collide::rqtStatic;
-				if (g_pGameLevel->ObjectSpace.RayPick(m.posB, dir, dist, RT, RQ,NULL))
+				BOOL hit;
+				if (use_prepick && pick_cnt == 0)
+				{
+					// Same result as RayPick(rqtBoth/rqtStatic): nearest of the static hit
+					// and, for dynamic effects, any object closer than it.
+					const CollisionPrepick& pre = prepick[i];
+					RQ.O = nullptr;
+					RQ.range = pre.range >= 0.f ? pre.range : dist;
+					RQ.element = pre.element;
+					hit = pre.range >= 0.f;
+					if (dyn)
+					{
+						collide::rq_result RD;
+						if (g_pGameLevel->ObjectSpace.RayPick(m.posB, dir, RQ.range, collide::rqtObject, RD, NULL)
+							&& RD.O && (!hit || RD.range < RQ.range))
+						{
+							RQ = RD;
+							hit = TRUE;
+						}
+					}
+				}
+				else
+				{
+					collide::rq_target RT = dyn ? collide::rqtBoth : collide::rqtStatic;
+					hit = g_pGameLevel->ObjectSpace.RayPick(m.posB, dir, dist, RT, RQ, NULL);
+				}
+				if (hit)
 				{
 					pt.mad(m.posB, dir, RQ.range);
 					if (RQ.O)

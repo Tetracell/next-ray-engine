@@ -463,6 +463,7 @@ Fvector4 ps_dev_param_8 = { .0f, .0f, .0f, .0f };
 Fvector4 ps_vignette_control = {.0f, .0f, .0f, .0f};
 
 float ps_particle_update_coeff = 1.f;
+int ps_r__particle_collision_mt = 1; // cast particle collision rays on the worker pool
 
 /////////////////////////////////
 
@@ -2403,6 +2404,7 @@ void xrRender_initconsole()
 	//--DSR-- HeatVision_end
 
 	CMD4(CCC_Float, "particle_update_mod", &ps_particle_update_coeff, 0.04f, 10.f);
+	CMD4(CCC_Integer, "r__particle_collision_mt", &ps_r__particle_collision_mt, 0, 1);
 
     CMD4(CCC_Float, "r__rain_exp", &r_rain_exp, 0.1f, 5.f);
     CMD4(CCC_Float, "r__rain_k", &r_rain_k, 10.f, 300.f);

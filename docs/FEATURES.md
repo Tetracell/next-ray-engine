@@ -26,6 +26,7 @@ All on by default, same image.
 | `r4_shader_progress` | 1 | shader compile progress on screen |
 | `r4_shader_patches` | `0xDFF` | cheaper versions of GAMMA's shaders, one bit each |
 | `mt_calc_bones_parallel` | 1 | animations on all cores |
+| `r__particle_collision_mt` | 1 | particle collision rays on all cores (anomaly fields, sparks) |
 
 ## Lua and A-Life
 
