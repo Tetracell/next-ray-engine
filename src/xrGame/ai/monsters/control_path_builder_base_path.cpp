@@ -223,8 +223,15 @@ void CControlPathBuilderBase::find_node()
 	}
 
 	// нода не найдена. на следующем этапе будет использован селектор
-	m_target_found.set_node(
-		m_man->path_builder().find_nearest_vertex(m_object->ai_location().level_vertex_id(), m_target_found.position(),
-		                                          30.f));
+	const u32 nearest = m_man->path_builder().find_nearest_vertex(m_object->ai_location().level_vertex_id(),
+	                                                                m_target_found.position(), 30.f);
+	if (!ai().level_graph().valid_vertex_id(nearest))
+	{
+		// Nothing found from an invalid vertex: stay where the monster stands rather than read past the graph
+		m_target_found.set_node(m_object->ai_location().level_vertex_id());
+		m_target_found.set_position(m_object->Position());
+		return;
+	}
+	m_target_found.set_node(nearest);
 	m_target_found.set_position(ai().level_graph().vertex_position(m_target_found.node()));
 }

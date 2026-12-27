@@ -313,7 +313,11 @@ u32 CControlPathBuilder::find_nearest_vertex(const u32& level_vertex_id, const F
 		)
 	);
 
-	VERIFY(!temp.empty());
+	// The search finds nothing when the start vertex is invalid or nothing within range is reachable; front() of the
+	// empty vector then read through a null pointer (a Controller's find_node crashed on it). Hand back the start
+	// vertex: it is what the search would have settled on, and callers check it
+	if (temp.empty())
+		return level_vertex_id;
 	VERIFY(temp.size() == 1);
 	return (temp.front());
 }
