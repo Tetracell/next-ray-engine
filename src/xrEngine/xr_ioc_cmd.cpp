@@ -120,6 +120,7 @@ public:
 // The full memory report (stat_memory) at the end of every load: walking the heap and every shared string took
 // ~1.4 s of each level load on the Deck
 extern int ps_stat_memory_on_load;
+extern int ps_mt_rain_task;
 
 #if XRCORE_PROFILER == PROFILER_OPTICK
 // Records the given number of frames in the profiler and saves them to logs\optick.opt
@@ -1192,6 +1193,7 @@ void CCC_Register()
 	CMD4(CCC_Integer, "stat_memory_on_load", &ps_stat_memory_on_load, 0, 1);
 	extern int g_hang_watchdog;
 	CMD4(CCC_Integer, "hang_watchdog", &g_hang_watchdog, 0, 600);
+	CMD4(CCC_Integer, "mt_rain_task", &ps_mt_rain_task, 0, 1); // rain update beside the particles, not before them
 #if XRCORE_PROFILER == PROFILER_OPTICK
 	CMD1(CCC_ProfCapture, "prof_capture");
 #endif
