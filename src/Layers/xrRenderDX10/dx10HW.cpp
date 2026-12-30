@@ -873,6 +873,7 @@ void CHW::DestroyDevice()
 //////////////////////////////////////////////////////////////////////
 void CHW::Reset(HWND hwnd)
 {
+    SSManager.ResetDeviceState();
 #if defined(USE_DX11)
     DXGI_SWAP_CHAIN_DESC1&           cd    = m_ChainDesc;
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC& cd_fs = m_ChainDescFullscreen;

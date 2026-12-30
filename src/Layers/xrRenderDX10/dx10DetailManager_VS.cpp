@@ -143,7 +143,13 @@ void CDetailManager::hw_Render(light* L)
 void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave, const Fvector4& wind, 
 									const Fvector4& prev_wave, const Fvector4& prev_wind, u32 var_id, u32 lod_id, light* L)
 {
-	if (RImplementation.phase == CRender::PHASE_SMAP && var_id == 0)
+	const bool shadow_pass = RImplementation.phase == CRender::PHASE_SMAP;
+	if (shadow_pass && var_id == 0)
+		return;
+
+	auto* const outdoor = RImplementation.pOutdoorSector;
+	if (!RImplementation.GMBase.is_sector_visible(outdoor) ||
+		(shadow_pass && L && !L->GMLight.is_sector_visible(outdoor)))
 		return;
 
 	static shared_str strConsts("consts");
@@ -292,17 +298,8 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 					{
 						SlotItem& Instance = **_iI;
 
-						if (!RImplementation.GMBase.is_sector_visible(RImplementation.pOutdoorSector))
+						if (shadow_pass && L && L->position.distance_to_sqr(Instance.position) >= _sqr(L->range))
 							continue;
-
-						if (RImplementation.phase == CRender::PHASE_SMAP && L)
-						{
-							if (!L->GMLight.is_sector_visible(RImplementation.pOutdoorSector))
-								continue;
-
-							if (L->position.distance_to_sqr(Instance.position) >= _sqr(L->range))
-								continue;
-						}
 
 						u32 base = dwBatch * 4;
 

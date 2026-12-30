@@ -44,11 +44,12 @@ public:
 	ID3DBaseTexture* surface_get();
 
 	IC BOOL isUser() { return flags.bUser; }
-	// The size of the whole texture: a streamed one is loaded whole for good first (callers may rely on it)
+	// The dimensions at the normal texture LOD, independent of streaming residency.
 	IC u32 get_Width()
 	{
 #ifdef USE_DX11
-		if (m_stream) stream_whole_now();
+		if (const u64 size = m_header_size.load(std::memory_order_relaxed))
+			return u32(size >> 32);
 #endif
 		desc_enshure();
 		return desc.Width;
@@ -57,7 +58,8 @@ public:
 	IC u32 get_Height()
 	{
 #ifdef USE_DX11
-		if (m_stream) stream_whole_now();
+		if (const u64 size = m_header_size.load(std::memory_order_relaxed))
+			return u32(size);
 #endif
 		desc_enshure();
 		return desc.Height;
@@ -110,6 +112,11 @@ public:
 		std::swap(m_pSRView, other.m_pSRView);
 		std::swap(desc_cache, other.desc_cache);
 		std::swap(desc, other.desc);
+#ifdef USE_DX11
+		const u64 size = m_header_size.load(std::memory_order_relaxed);
+		m_header_size.store(other.m_header_size.load(std::memory_order_relaxed), std::memory_order_relaxed);
+		other.m_header_size.store(size, std::memory_order_relaxed);
+#endif
 	}
 	void								view_set(ID3DBaseTexture* surf, ID3DShaderResourceView* view);
 #endif	//	USE_DX10
@@ -122,6 +129,7 @@ private:
 #if defined(USE_DX10) || defined(USE_DX11)
 	void								Apply			(u32 dwStage);
 	void								ProcessStaging();
+	void set_surface(ID3DBaseTexture* surf);
 	D3D_USAGE							GetUsage();
 #endif	//	USE_DX10
 
@@ -191,6 +199,10 @@ private:
 	// Sequence view data
 	xr_vector<ID3DShaderResourceView*>m_seqSRView;
 #endif	//	USE_DX10
+#ifdef USE_DX11
+	// Validated DDS dimensions packed as width:height, published by the loader. Zero means use the resource.
+	std::atomic<u64> m_header_size{ 0 };
+#endif
 };
 
 struct resptrcode_texture : public resptr_base<CTexture>
