@@ -35,18 +35,13 @@ local unpack 		= unpack
 local select 		= select
 local time_global	= time_global
 
--- Patch pairs and ipairs to use methods from metatables if they are defined (Lua 5.2 functionality)
+-- Patch pairs to use __pairs from metatables if defined (used by OrderedTable).
+-- No varargs so LuaJIT can trace through pairs(); __ipairs is unused across gamedata so ipairs stays native.
 local _p = pairs
-local _ip = ipairs
-_G.pairs = function(t, ...)
+_G.pairs = function(t)
     local m = getmetatable(t)
-    if not (m and m.__pairs) then return _p(t, ...) end
-    return m.__pairs(t, ...)
-end
-_G.ipairs = function(t, ...)
-    local m = getmetatable(t)
-    if not (m and m.__ipairs) then return _ip(t, ...) end
-    return m.__ipairs(t, ...)
+    if m and m.__pairs then return m.__pairs(t) end
+    return _p(t)
 end
 
 _G.printf_me = function(s, ...)
@@ -104,11 +99,20 @@ _G.str_explode_lim = function(str, sep, n, plain)
 	return t
 end
 
--- alife_object(id) for ids without an object: nil from the engine at once (alife_object_exists_native). Many mods
--- scan every id on a load ("for i = 1, 65534 do alife_object(i)"), and most ids have no object; those went through
--- alife() and its object method only to return nil. Any other case (no simulator yet, an id that isn't a plain
--- number, an existing object) goes to _g.script's alife_object exactly as before
-if alife_object_exists_native and _G.alife_object then
+-- alife_object(id): single C++ crossing via alife_object_native(id). Returns the server object or nil for valid
+-- integer ids (0..65534) when the simulator exists; false falls back to _g.script's alife_object (no simulator yet
+-- or invalid/non-integer id). Keeps alife_object_exists_native fallback for older executables.
+if alife_object_native and _G.alife_object then
+	local lua_alife_object = _G.alife_object
+	local native = alife_object_native
+	_G.alife_object = function(id)
+		local obj = native(id)
+		if obj == false then
+			return lua_alife_object(id)
+		end
+		return obj
+	end
+elseif alife_object_exists_native and _G.alife_object then
 	local lua_alife_object = _G.alife_object
 	local exists = alife_object_exists_native
 	_G.alife_object = function(id)
@@ -1908,7 +1912,7 @@ _G.OrderedTable = function(t)
 	    end
 	end
 
-	mt.__pairs = function(t, ...)
+	mt.__pairs = function(t)
 		local i = 0
 		local len = #keys
 		return function()
