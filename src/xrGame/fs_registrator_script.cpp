@@ -244,6 +244,12 @@ LPCSTR get_file_age_str(CLocatorAPI* fs, LPCSTR nm)
 	return asctime(newtime);
 }
 
+void r_close_script(CLocatorAPI* fs, IReader* reader)
+{
+	if (reader)
+		fs->r_close(reader);
+}
+
 #pragma optimize("s",on)
 void fs_registrator::script_register(lua_State* L)
 {
@@ -326,10 +332,10 @@ void fs_registrator::script_register(lua_State* L)
 		.def("get_file_age_str", &get_file_age_str)
 		.def("r_open", (IReader* (CLocatorAPI::*)(LPCSTR, LPCSTR))(&CLocatorAPI::r_open))
 		.def("r_open", (IReader* (CLocatorAPI::*)(LPCSTR))(&CLocatorAPI::r_open))
-		.def("r_close", (void (CLocatorAPI::*)(IReader*&))(&CLocatorAPI::r_close))
+		.def("r_close", &r_close_script)
 
 		.def("w_open", (IWriter* (CLocatorAPI::*)(LPCSTR, LPCSTR))(&CLocatorAPI::w_open))
-		.def("w_open", (IWriter* (CLocatorAPI::*)(LPCSTR))(&CLocatorAPI::w_close))
+		.def("w_open", (IWriter* (CLocatorAPI::*)(LPCSTR))(&CLocatorAPI::w_open))
 		.def("w_close", &CLocatorAPI::w_close)
 
 		.def("file_list_open", &file_list_open_script)

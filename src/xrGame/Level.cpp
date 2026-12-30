@@ -62,6 +62,7 @@
 #include "alife_object_registry.h"
 #include "lua_sampler.h"
 #include "../xrCore/model_decode.h"
+#include <bitset>
 
 #ifdef DEBUG
 #include "level_debug.h"
@@ -88,7 +89,8 @@ BOOL spawn_prefetch_on_load = TRUE;
 float g_spawn_frame_budget_ms = 4.f;
 // The objects the budget held back: when their turn comes they must still be online (switched offline meanwhile, the
 // server's destroy found no client object to remove)
-static xr_vector<u16> s_spawn_deferred;
+static std::bitset<65536> s_spawn_deferred;
+static std::bitset<65536> s_batch_deferred;
 static HANDLE prefetch_thread_signal;
 // set by the prefetch thread when it has left, so the level can wait for it before freeing what it uses
 static HANDLE prefetch_thread_done = nullptr;
@@ -732,12 +734,12 @@ void CLevel::ProcessSpawnEvents()
 	bool spawned_one = false;
 	xr_vector<NET_Event> deferred;
 	xr_vector<u16> deferred_ids;
+	auto data = make_intrusive<ProcessNetPacket>();
+	NET_Packet& P = data->P;
 
 	for (const auto& E : events_to_process)
 	{
-		auto data = make_intrusive<ProcessNetPacket>();
 		u16 ID, dest, type;
-		NET_Packet& P = data->P;
 		ID = E.ID;
 		dest = E.destination;
 		type = E.type;
@@ -748,21 +750,17 @@ void CLevel::ProcessSpawnEvents()
 		u16 obj_id = GetSpawnInfo(P, parent_id, section);
 
 		if (deadline && (parent_id == 0xffff ? spawned_one && CPU::QPC() > deadline
-		                                     : std::find(deferred_ids.begin(), deferred_ids.end(), parent_id) != deferred_ids.end()))
+		                                     : s_batch_deferred.test(parent_id)))
 		{
 			deferred.push_back(E);
 			deferred_ids.push_back(obj_id);
-			if (std::find(s_spawn_deferred.begin(), s_spawn_deferred.end(), obj_id) == s_spawn_deferred.end())
-				s_spawn_deferred.push_back(obj_id);
+			s_batch_deferred.set(obj_id);
+			s_spawn_deferred.set(obj_id);
 			continue;
 		}
 		if (parent_id == 0xffff)
 			spawned_one = true;
-		{
-			auto it = std::find(s_spawn_deferred.begin(), s_spawn_deferred.end(), obj_id);
-			if (it != s_spawn_deferred.end())
-				s_spawn_deferred.erase(it);
-		}
+		s_spawn_deferred.reset(obj_id);
 
 		// Parent left the level while this spawn waited (after the deferral: a parent deferred in this batch isn't there yet), so the item would drop where the parent stood
 		if (parent_id != 0xffff)
@@ -845,6 +843,8 @@ void CLevel::ProcessSpawnEvents()
 
 	if (!deferred.empty())
 	{
+		for (u16 id : deferred_ids)
+			s_batch_deferred.reset(id);
 		// Before the ones prefetched since, with their prefetch data
 		xrSRWLockGuard g(prefetch_lock);
 		auto& queue = spawn_events->queue;
@@ -922,9 +922,21 @@ void CLevel::ProcessGameEvents()
 					shared_str section;
 					u16 obj_id = GetSpawnInfo(P, parent_id, section);
 
-					static auto isValidToPrefetch = [](u16 parent_id, shared_str& section, u16 obj_id, NET_Packet& P) {
+					static xr_unordered_flat_map<shared_str, bool> s_prefetch_valid_cache;
+					static CInifile* s_prefetch_cache_ini = nullptr;
+					if (s_prefetch_cache_ini != pSettings)
+					{
+						s_prefetch_valid_cache.clear();
+						s_prefetch_cache_ini = pSettings;
+					}
+					auto isValidToPrefetch = [](const shared_str& section) -> bool {
+						auto it = s_prefetch_valid_cache.find(section);
+						if (it != s_prefetch_valid_cache.end())
+							return it->second;
+
 						if (pSettings->line_exist("spawn_antifreeze_ignore", section))
 						{
+							s_prefetch_valid_cache.emplace(section, false);
 							return false;
 						}
 
@@ -942,10 +954,11 @@ void CLevel::ProcessGameEvents()
 							valid &= strstr(c, "C_HLCP") == nullptr;
 						}
 
+						s_prefetch_valid_cache.emplace(section, valid);
 						return valid;
 					};
 
-					if (isValidToPrefetch(parent_id, section, obj_id, P))
+					if (isValidToPrefetch(section))
 					{
 						models_set models;
 
