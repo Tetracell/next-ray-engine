@@ -18,6 +18,7 @@ void fix_texture_name(LPSTR fn);
 #include "StateManager/dx10ShaderResourceStateCache.h"
 #ifdef USE_DX11
 #include "../xrRenderPC_R4/r4_gpu_memory.h"
+#include <chrono>
 #endif
 
 #define		PRIORITY_HIGH	12
@@ -28,7 +29,7 @@ void fix_texture_name(LPSTR fn);
 // Texture streaming (r4_tex_stream): world textures load small with the level (mips skipped until the largest is at
 // most 128 px) and whole on their first bind, in the background; until the whole one is in (swapped on the main
 // thread between frames) the small one is drawn, so nothing waits. One not bound for r4_tex_stream_keep seconds goes
-// back to its small version. Anything that asks for a streamed texture's surface or size gets it whole for good.
+// back to its small version. Asking for the surface directly still gets the whole version for good.
 // Measured on the Steam Deck: ~0.5 GB of GAMMA's ~2.4 GB of textures were bound in a minute of play
 int ps_r4_tex_stream = 1; // read when textures load
 int ps_r4_tex_stream_keep = 60;
@@ -70,6 +71,10 @@ namespace tex_streaming
 	// Main thread, every frame: finished whole versions in, unused ones out
 	void update()
 	{
+		using Clock = std::chrono::steady_clock;
+		constexpr u64 byte_budget = 16u * 1024u * 1024u;
+		const auto deadline = Clock::now() + std::chrono::milliseconds(1);
+		u64 published_bytes = 0;
 		for (size_t i = 0; i < s_loading.size();)
 		{
 			CTexture* T = &*s_loading[i];
@@ -80,6 +85,14 @@ namespace tex_streaming
 			}
 			if (T->m_stream == 2)
 			{
+				if (T->m_stream_pending)
+				{
+					// Allow one oversized promotion to make progress. Leave deferred entries in the queue.
+					const u64 bytes = T->m_stream_pending_mem;
+					if (published_bytes && (published_bytes + bytes > byte_budget || Clock::now() >= deadline))
+						break;
+					published_bytes += _max(bytes, u64(1));
+				}
 				T->stream_swap_in();
 				if (T->m_stream == 3)
 					s_whole.push_back(s_loading[i]);
@@ -168,7 +181,7 @@ void CTexture::stream_swap_in()
 		m_stream_small->AddRef();
 	m_stream_small_skip = m_mip_skip;
 	m_stream_small_mem = flags.MemoryUsage;
-	surface_set(whole);
+	set_surface(whole);
 	whole->Release();
 	m_mip_skip = m_stream_pending_skip;
 	flags.MemoryUsage = m_stream_pending_mem;
@@ -180,14 +193,14 @@ void CTexture::stream_evict()
 {
 	if (m_stream != 3 || !m_stream_small)
 		return;
-	surface_set(m_stream_small);
+	set_surface(m_stream_small);
 	_RELEASE(m_stream_small);
 	m_mip_skip = m_stream_small_skip;
 	flags.MemoryUsage = m_stream_small_mem;
 	m_stream = 1;
 }
 
-// Whole for good (asked for its surface or size)
+// Whole for good (asked for its surface)
 void CTexture::stream_whole_now()
 {
 	wait_for_loading();
@@ -287,6 +300,14 @@ CTexture::~CTexture()
 
 void CTexture::surface_set(ID3DBaseTexture* surf)
 {
+	set_surface(surf);
+#ifdef USE_DX11
+	m_header_size.store(0, std::memory_order_relaxed);
+#endif
+}
+
+void CTexture::set_surface(ID3DBaseTexture* surf)
+{
 	PROF_WAIT_LOADING()
 	if (flags.bLoading)
 	{
@@ -300,7 +321,7 @@ void CTexture::surface_set(ID3DBaseTexture* surf)
 	if (surf) surf->AddRef();
 	_RELEASE(pSurface);
 	// The old view is released only after the state cache stops pointing at it: texture streaming swaps a texture's
-	// surface while its view may be set for the next draw (a texture asked for its size mid-frame loads whole), and the
+	// surface while its view may be set for the next draw (a texture asked for its surface mid-frame loads whole), and the
 	// cache would hand the released view to the driver (Wearable Devices' UI crashed NVIDIA's driver, issues #3, #7)
 	ID3DShaderResourceView* old_view = m_pSRView;
 	m_pSRView = NULL;
@@ -537,7 +558,7 @@ void CTexture::ProcessStaging()
 
 	VERIFY(!RefCnt);
 
-	surface_set(pTargetSurface);
+	set_surface(pTargetSurface);
 
 	_RELEASE(pTargetSurface);
 }
@@ -995,13 +1016,13 @@ void CTexture::Load()
 #ifdef USE_DX11
 		const bool stream = m_stream_eligible && ps_r4_tex_stream;
 		g_texture_load_max_dim = stream ? tex_streaming::kSmallSize : 0;
-#endif
-		pSurface = ::RImplementation.texture_load(*cName, mem, true);
-#ifdef USE_DX11
+		pSurface = ::RImplementation.texture_load(*cName, mem, true, &m_header_size);
 		g_texture_load_max_dim = 0;
 		m_mip_skip = u8(g_texture_load_skip);
 		// Streamed when the small version is smaller than the texture would be (else it is small anyway)
 		m_stream = (stream && pSurface && g_texture_load_skip > g_texture_load_lod_normal) ? 1 : 0;
+#else
+		pSurface = ::RImplementation.texture_load(*cName, mem, true);
 #endif
 
 		if (GetUsage() == D3D_USAGE_STAGING)
@@ -1039,6 +1060,7 @@ void CTexture::Unload()
 	}
 #ifdef USE_DX11
 	stream_drop();
+	m_header_size.store(0, std::memory_order_relaxed);
 #endif
 
 	// Already unloaded or never loaded: nothing to do.

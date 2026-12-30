@@ -12,7 +12,7 @@ namespace hiz
 	void start_stats(float seconds);
 	// Start of the main view. usable: this view is the one the depth comes from (not the 3D scope's)
 	void frame_begin(bool usable);
-	// Main view, after the scene geometry: reduce its depth for a later frame
+	// Main view after scene geometry: snapshot depth for sun receivers and/or reduce it for Hi-Z.
 	// used_w, used_h: the part of the depth buffer the scene was drawn into (0: all of it)
 	void capture(ID3DDepthStencilView* depth, const Fmatrix& view_proj, u32 used_w = 0, u32 used_h = 0);
 	// Main view static object about to be drawn: true to cull it

@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "r4_hiz.h"
 #include "r4_sun_receivers.h"
+#include <atomic>
 
 int ps_r4_hiz_cull = 1;
 
@@ -15,21 +16,22 @@ namespace
 	const char* kReduceShader =
 		"Texture2D<float> depth : register(t0);\n"
 		"RWTexture2D<float> tiles : register(u0);\n"
+		"cbuffer ReduceParams : register(b0) { uint2 used; };\n"
 		"[numthreads(8, 8, 1)]\n"
 		"void main(uint3 id : SV_DispatchThreadID)\n"
 		"{\n"
-		"	uint w, h;\n"
-		"	depth.GetDimensions(w, h);\n"
 		"	uint2 base = id.xy * 8;\n"
-		"	if (base.x >= w || base.y >= h) return;\n"
+		"	if (any(base >= used)) return;\n"
+		"	if (any(base + 8 > used)) { tiles[id.xy] = 1.0; return; }\n"
 		"	float m = 0;\n"
 		"	for (uint y = 0; y < 8; y++)\n"
 		"		for (uint x = 0; x < 8; x++)\n"
-		"			m = max(m, depth.Load(int3(min(base + uint2(x, y), uint2(w - 1, h - 1)), 0)));\n"
+		"			m = max(m, depth.Load(int3(base + uint2(x, y), 0)));\n"
 		"	tiles[id.xy] = m;\n"
 		"}\n";
 
 	ID3DComputeShader* s_reduce = nullptr;
+	ID3DBuffer* s_reduce_params = nullptr;
 	bool s_reduce_failed = false;
 
 	// Copy of the scene depth the shader can read, the tiles it writes, their CPU copies
@@ -68,21 +70,32 @@ namespace
 	bool s_stats = false;
 	u32 s_end_time = 0, s_frames = 0, s_frames_with_tiles = 0;
 	enum { kind_static, kind_tree, kind_dynamic, kinds };
-	u64 s_tested[kinds] = {}, s_occluded[kinds] = {};
+	std::atomic<u64> s_tested[kinds]{}, s_occluded[kinds]{};
+
+	u32 tile_count(u32 pixels)
+	{
+		return (pixels + kTile - 1) / kTile;
+	}
+
+	void release_tiles()
+	{
+		_RELEASE(s_reduce_params);
+		_RELEASE(s_tiles_uav);
+		_RELEASE(s_tiles_gpu);
+		for (Slot& s : s_slots)
+			_RELEASE(s.staging);
+		s_tiles_w = s_tiles_h = 0;
+		s_write = s_read = 0;
+		s_tiles_valid = false;
+	}
 
 	void release_targets()
 	{
-		_RELEASE(s_tiles_uav);
-		_RELEASE(s_tiles_gpu);
+		release_tiles();
 		_RELEASE(s_depth_srv);
 		_RELEASE(s_depth);
-		for (Slot& s : s_slots)
-		{
-			_RELEASE(s.staging);
-		}
-		s_width = s_height = s_tiles_w = s_tiles_h = 0;
-		s_write = s_read = 0;
-		s_tiles_valid = false;
+		s_width = s_height = 0;
+		s_copy_frame = u32(-1);
 	}
 
 	bool create_shader()
@@ -107,7 +120,7 @@ namespace
 		return s_reduce != nullptr;
 	}
 
-	bool ensure_targets(ID3DTexture2D* src)
+	bool ensure_depth(ID3DTexture2D* src)
 	{
 		D3D11_TEXTURE2D_DESC desc;
 		src->GetDesc(&desc);
@@ -133,10 +146,32 @@ namespace
 		sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 		sv.Texture2D.MipLevels = 1;
 
-		const u32 tw = (desc.Width + kTile - 1) / kTile, th = (desc.Height + kTile - 1) / kTile;
+		if (FAILED(HW.pDevice->CreateTexture2D(&dd, nullptr, &s_depth)) ||
+			FAILED(HW.pDevice->CreateShaderResourceView(s_depth, &sv, &s_depth_srv)))
+		{
+			release_targets();
+			return false;
+		}
+		s_width = desc.Width;
+		s_height = desc.Height;
+		return true;
+	}
+
+	bool ensure_tiles()
+	{
+		if (s_tiles_gpu)
+			return true;
+		if (!create_shader())
+			return false;
+
+		D3D11_BUFFER_DESC params = {};
+		params.ByteWidth = 4 * sizeof(u32);
+		params.Usage = D3D11_USAGE_DEFAULT;
+		params.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+
 		D3D11_TEXTURE2D_DESC td = {};
-		td.Width = tw;
-		td.Height = th;
+		td.Width = tile_count(s_width);
+		td.Height = tile_count(s_height);
 		td.MipLevels = 1;
 		td.ArraySize = 1;
 		td.Format = DXGI_FORMAT_R32_FLOAT;
@@ -148,40 +183,41 @@ namespace
 		sd.BindFlags = 0;
 		sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 
-		bool ok = SUCCEEDED(HW.pDevice->CreateTexture2D(&dd, nullptr, &s_depth)) &&
-			SUCCEEDED(HW.pDevice->CreateShaderResourceView(s_depth, &sv, &s_depth_srv)) &&
+		bool ok = SUCCEEDED(HW.pDevice->CreateBuffer(&params, nullptr, &s_reduce_params)) &&
 			SUCCEEDED(HW.pDevice->CreateTexture2D(&td, nullptr, &s_tiles_gpu)) &&
 			SUCCEEDED(HW.pDevice->CreateUnorderedAccessView(s_tiles_gpu, nullptr, &s_tiles_uav));
 		for (Slot& s : s_slots)
 			ok = ok && SUCCEEDED(HW.pDevice->CreateTexture2D(&sd, nullptr, &s.staging));
 		if (!ok)
 		{
-			release_targets();
+			release_tiles();
 			return false;
 		}
-		s_width = desc.Width;
-		s_height = desc.Height;
-		s_tiles_w = tw;
-		s_tiles_h = th;
 		return true;
 	}
 
 	// The depth's tiles on the GPU, leaving the compute stage as it was
-	void reduce()
+	void reduce(u32 tiles_w, u32 tiles_h)
 	{
+		const u32 params[4] = { s_copy_used_w, s_copy_used_h, 0, 0 };
+		HW.pContext->UpdateSubresource(s_reduce_params, 0, nullptr, params, 0, 0);
+
 		ID3DComputeShader* prev_cs = nullptr;
 		ID3D11ClassInstance* prev_inst[256];
 		UINT prev_inst_count = 256;
 		HW.pContext->CSGetShader(&prev_cs, prev_inst, &prev_inst_count);
 		ID3DShaderResourceView* prev_srv = nullptr;
 		ID3DUnorderedAccessView* prev_uav = nullptr;
+		ID3DBuffer* prev_cb = nullptr;
 		HW.pContext->CSGetShaderResources(0, 1, &prev_srv);
 		HW.pContext->CSGetUnorderedAccessViews(0, 1, &prev_uav);
+		HW.pContext->CSGetConstantBuffers(0, 1, &prev_cb);
 
 		HW.pContext->CSSetShader(s_reduce, nullptr, 0);
 		HW.pContext->CSSetShaderResources(0, 1, &s_depth_srv);
 		HW.pContext->CSSetUnorderedAccessViews(0, 1, &s_tiles_uav, nullptr);
-		HW.pContext->Dispatch((s_tiles_w + 7) / 8, (s_tiles_h + 7) / 8, 1);
+		HW.pContext->CSSetConstantBuffers(0, 1, &s_reduce_params);
+		HW.pContext->Dispatch((tiles_w + 7) / 8, (tiles_h + 7) / 8, 1);
 
 		ID3DShaderResourceView* no_srv = nullptr;
 		HW.pContext->CSSetShaderResources(0, 1, &no_srv);
@@ -189,16 +225,18 @@ namespace
 		HW.pContext->CSSetShaderResources(0, 1, &prev_srv);
 		UINT keep = UINT(-1);
 		HW.pContext->CSSetUnorderedAccessViews(0, 1, &prev_uav, &keep);
+		HW.pContext->CSSetConstantBuffers(0, 1, &prev_cb);
 		_RELEASE(prev_cs);
 		for (UINT i = 0; i < prev_inst_count; i++)
 			_RELEASE(prev_inst[i]);
 		_RELEASE(prev_srv);
 		_RELEASE(prev_uav);
+		_RELEASE(prev_cb);
 	}
 
-	bool active()
+	bool wants_tiles()
 	{
-		return ps_r4_hiz_cull || s_stats || sun_receivers::wanted();
+		return ps_r4_hiz_cull || s_stats;
 	}
 
 	void finish_stats()
@@ -210,9 +248,11 @@ namespace
 		static const char* names[] = { "static", "trees", "dynamic" };
 		for (int i = 0; i < kinds; i++)
 		{
-			Msg("*   %-6s tested %7.1f, %s %7.1f (%.0f%%)", names[i], double(s_tested[i]) / f,
-				ps_r4_hiz_cull ? "culled" : "would be culled", double(s_occluded[i]) / f,
-				s_tested[i] ? 100.0 * double(s_occluded[i]) / double(s_tested[i]) : 0.0);
+			const u64 tested = s_tested[i].load(std::memory_order_relaxed);
+			const u64 occluded = s_occluded[i].load(std::memory_order_relaxed);
+			Msg("*   %-6s tested %7.1f, %s %7.1f (%.0f%%)", names[i], double(tested) / f,
+				ps_r4_hiz_cull ? "culled" : "would be culled", double(occluded) / f,
+				tested ? 100.0 * double(occluded) / double(tested) : 0.0);
 		}
 		xrLogger::FlushLog();
 	}
@@ -225,7 +265,10 @@ void start_stats(float seconds)
 	s_frames = 0;
 	s_frames_with_tiles = 0;
 	for (int i = 0; i < kinds; i++)
-		s_tested[i] = s_occluded[i] = 0;
+	{
+		s_tested[i].store(0, std::memory_order_relaxed);
+		s_occluded[i].store(0, std::memory_order_relaxed);
+	}
 	Msg("* [Hi-Z] measuring for %.0f s...", seconds);
 }
 
@@ -238,6 +281,7 @@ void set_frozen(bool frozen)
 
 void frame_begin(bool usable)
 {
+	s_copy_frame = u32(-1);
 	if (s_frozen)
 	{
 		s_tiles_valid = s_frozen_valid && usable;
@@ -246,13 +290,15 @@ void frame_begin(bool usable)
 	s_tiles_valid = false;
 	if (s_stats && Device.dwTimeGlobal >= s_end_time)
 		finish_stats();
-	if (!active())
+	sun_receivers::frame_begin(usable);
+	if (!wants_tiles())
 	{
-		if (s_depth)
+		if (!sun_receivers::wanted() && s_depth)
 			release_targets();
+		else if (s_tiles_gpu)
+			release_tiles();
 		return;
 	}
-	sun_receivers::frame_begin(usable);
 	if (!usable)
 		return;
 	if (s_stats)
@@ -266,13 +312,15 @@ void frame_begin(bool usable)
 	if (FAILED(HW.pContext->Map(s.staging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped)))
 		return;
 	s_read++;
+	s_used_w = s.used_w;
+	s_used_h = s.used_h;
+	s_tiles_w = tile_count(s_used_w);
+	s_tiles_h = tile_count(s_used_h);
 	s_tiles.resize(s_tiles_w * s_tiles_h);
 	for (u32 y = 0; y < s_tiles_h; y++)
 		CopyMemory(&s_tiles[y * s_tiles_w], (const BYTE*)mapped.pData + y * mapped.RowPitch, s_tiles_w * sizeof(float));
 	HW.pContext->Unmap(s.staging, 0);
 	s_tiles_view_proj = s.view_proj;
-	s_used_w = s.used_w ? s.used_w : s_width;
-	s_used_h = s.used_h ? s.used_h : s_height;
 	s_tiles_valid = true;
 	if (s_stats)
 		s_frames_with_tiles++;
@@ -280,7 +328,11 @@ void frame_begin(bool usable)
 
 void capture(ID3DDepthStencilView* depth, const Fmatrix& view_proj, u32 used_w, u32 used_h)
 {
-	if (s_frozen || !active() || !depth || !create_shader())
+	const bool need_tiles = wants_tiles();
+	const bool need_receivers = sun_receivers::wanted();
+	if (s_frozen || (!need_tiles && !need_receivers) || !depth)
+		return;
+	if (!need_receivers && s_write - s_read >= kSlots)
 		return;
 	ID3DBaseTexture* res = nullptr;
 	depth->GetResource(&res);
@@ -290,18 +342,24 @@ void capture(ID3DDepthStencilView* depth, const Fmatrix& view_proj, u32 used_w, 
 	_RELEASE(res);
 	if (!tex)
 		return;
-	if (ensure_targets(tex))
+	const bool have_depth = ensure_depth(tex);
+	const bool reduce_tiles = have_depth && need_tiles && s_write - s_read < kSlots && ensure_tiles();
+	if (have_depth && (need_receivers || reduce_tiles))
 	{
-		Slot& s = s_slots[s_write % kSlots];
-		if (s_write - s_read < kSlots)
+		HW.pContext->CopyResource(s_depth, tex);
+		s_copy_frame = Device.dwFrame;
+		s_copy_view_proj = view_proj;
+		s_copy_used_w = used_w ? _min(used_w, s_width) : s_width;
+		s_copy_used_h = used_h ? _min(used_h, s_height) : s_height;
+
+		if (reduce_tiles)
 		{
-			HW.pContext->CopyResource(s_depth, tex);
-			s_copy_frame = Device.dwFrame;
-			s_copy_view_proj = view_proj;
-			s_copy_used_w = used_w && used_w <= s_width ? used_w : s_width;
-			s_copy_used_h = used_h && used_h <= s_height ? used_h : s_height;
-			reduce();
-			HW.pContext->CopyResource(s.staging, s_tiles_gpu);
+			const u32 tw = tile_count(s_copy_used_w);
+			const u32 th = tile_count(s_copy_used_h);
+			reduce(tw, th);
+			const D3D11_BOX region = { 0, 0, 0, tw, th, 1 };
+			Slot& s = s_slots[s_write % kSlots];
+			HW.pContext->CopySubresourceRegion(s.staging, 0, 0, 0, 0, s_tiles_gpu, 0, &region);
 			s.view_proj = view_proj;
 			s.used_w = s_copy_used_w;
 			s.used_h = s_copy_used_h;
@@ -318,7 +376,7 @@ bool test_box(const Fbox& box, int kind)
 	if (!s_tiles_valid)
 		return false;
 	if (s_stats)
-		s_tested[kind]++;
+		s_tested[kind].fetch_add(1, std::memory_order_relaxed);
 
 	// Screen rectangle and nearest depth of the box in the depth's frame
 	float min_x = 1.f, max_x = -1.f, min_y = 1.f, max_y = -1.f, min_z = 1.f;
@@ -358,7 +416,7 @@ bool test_box(const Fbox& box, int kind)
 		}
 	}
 	if (s_stats)
-		s_occluded[kind]++;
+		s_occluded[kind].fetch_add(1, std::memory_order_relaxed);
 	return ps_r4_hiz_cull != 0;
 }
 }
