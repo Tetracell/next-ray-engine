@@ -15,6 +15,7 @@ namespace lua_sampler
 		npc,   // CAI_Stalker::shedule_Update, on the main thread
 		actor, // CActor::shedule_Update (the actor binder's update: actor_on_update scripts), on the main thread
 		scheduled, // every scheduled object's update (CSheduler::ProcessStep: smart terrains, NPCs, items...), by name
+		ui, // CDialogHolder::OnFrame: each shown dialog's Update (HUD and script windows), by window name, on the main thread
 		kinds
 	};
 

@@ -20,8 +20,8 @@ namespace lua_sampler
 		const u32 kRing = 4096;
 		const u32 kNative = 40;			  // C++ frames kept per sample
 		const u32 kStackCopy = 64 * 1024; // of the sampled thread's stack, unwound after it runs again
-		const float kLongMs[kinds] = {30.f, 15.f, 20.f, 20.f}; // a long update
-		LPCSTR const kTitles[kinds] = {"A-Life updates", "NPC updates", "The actor's updates", "Scheduled objects' updates"};
+		const float kLongMs[kinds] = {30.f, 15.f, 20.f, 20.f, 5.f}; // a long update
+		LPCSTR const kTitles[kinds] = {"A-Life updates", "NPC updates", "The actor's updates", "Scheduled objects' updates", "Dialogs' (HUD and UI windows') updates"};
 
 		double qpc_ms(u64 d) { return double(d) * 1000.0 / double(CPU::qpc_freq); }
 
@@ -294,10 +294,10 @@ namespace lua_sampler
 			}
 			FS.w_close(w);
 			Msg("* [Lua sampler] A-Life %u updates (%u long), NPCs %u (%u long), the actor %u (%u long), scheduled objects %u (%u "
-			    "long), written to %s", s_regions[alife].all.updates, s_regions[alife].long_ones.updates,
+			    "long), dialogs %u (%u long), written to %s", s_regions[alife].all.updates, s_regions[alife].long_ones.updates,
 			    s_regions[npc].all.updates, s_regions[npc].long_ones.updates, s_regions[actor].all.updates,
 			    s_regions[actor].long_ones.updates, s_regions[scheduled].all.updates, s_regions[scheduled].long_ones.updates,
-			    path);
+			    s_regions[ui].all.updates, s_regions[ui].long_ones.updates, path);
 		}
 
 		// One sample of the region's update, if one runs
