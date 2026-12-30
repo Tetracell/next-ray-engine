@@ -34,9 +34,10 @@ void CRenderTarget::phase_smap_spot(light* L)
 	//HW.pContext->ClearDepthStencilView( rt_smap_depth->pZRT, D3D_CLEAR_DEPTH, 1.0f, 0L);
 }
 
-void CRenderTarget::phase_smap_keep(ID3DDepthStencilView* zb, u32 size)
+void CRenderTarget::phase_smap_keep(ID3DDepthStencilView* zb, u32 size, bool clear)
 {
-	HW.pContext->ClearDepthStencilView(zb, D3D_CLEAR_DEPTH, 1.0f, 0L);
+	if (clear)
+		HW.pContext->ClearDepthStencilView(zb, D3D_CLEAR_DEPTH, 1.0f, 0L);
 	u_setrt(rt_smap_surf, NULL, NULL, zb);
 	D3D_VIEWPORT VP = {0.f, 0.f, (float)size, (float)size, 0, 1};
 	HW.pContext->RSSetViewports(1, &VP);

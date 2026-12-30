@@ -15,6 +15,8 @@
 //     (each draw's visual, shader, world matrix and detail level, each skeleton's bone transforms)
 //   r4_light_smap_keep_mb <MB>: video memory for all kept maps together (512)
 //     A lamp whose dynamic casters change on every draw (8 in a row) gives its map back and is drawn as usual until they hold still
+//   r4_light_smap_keep_overlay 0/1: such a churning lamp keeps its static casters in a second texture instead, copied
+//     into its map each frame before only the dynamic casters are drawn (1)
 //   stat_light_keep <seconds>: per-frame counts of kept, drawn and not-kept lamps (with the reason), in the log
 class light;
 namespace light_smap_keep
@@ -23,6 +25,7 @@ namespace light_smap_keep
 	extern int ps_keep_trees;
 	extern float ps_keep_trees_refresh;
 	extern int ps_keep_mb;
+	extern int ps_keep_overlay;
 	extern int ps_keep_dynamic;
 	void start_stats(float seconds);
 	// The light is being destroyed

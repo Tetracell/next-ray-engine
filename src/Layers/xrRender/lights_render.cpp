@@ -14,6 +14,7 @@ namespace light_smap_keep
 	int ps_keep_trees = 20; // r4_light_smap_keep_trees: meters from the camera beyond which a lamp with trees is kept, 0 never
 	int ps_keep_dynamic = 1; // r4_light_smap_keep_dynamic: dynamic casters that are where and as they were drawn are kept too
 	float ps_keep_trees_refresh = 1.f; // r4_light_smap_keep_trees_refresh: seconds between redraws of such a map, 0 never
+	int ps_keep_overlay = 1; // r4_light_smap_keep_overlay: churning lamps keep their static casters, see entry::overlay
 	int ps_keep_mb = 512; // r4_light_smap_keep_mb: all kept maps together (was 128: full in busy places like the Bar)
 
 	struct entry
@@ -25,8 +26,16 @@ namespace light_smap_keep
 		Fmatrix combine;
 		u64 dynamic = 0; // signature of the dynamic casters drawn into it (0: none)
 		u64 dynamic_now = 0; // this frame's, taken before drawing
-		u32 redrawn = 0; // draws in a row because its dynamic casters changed (animated NPCs): past kChurnDraws its texture goes
+		u32 redrawn = 0; // draws in a row because its dynamic casters changed (animated NPCs): past kChurnDraws, overlay mode
 		bool valid = false;
+		// Overlay mode (r4_light_smap_keep_overlay): its static casters alone kept in a second texture, copied into its
+		// map each frame before only the dynamic casters are drawn on top
+		bool overlay = false;
+		ID3DTexture2D* base_tex = nullptr;
+		ID3DDepthStencilView* base_dsv = nullptr;
+		u32 base_bytes = 0, base_version = 0;
+		Fmatrix base_combine;
+		bool base_valid = false;
 	};
 	static xr_map<light*, entry> s_entries;
 	static u32 s_tree_refresh_frame = 0; // one lamp with trees drawn again per frame
@@ -42,14 +51,14 @@ namespace light_smap_keep
 	static bool s_stats = false;
 	static u32 s_stats_end = 0, s_frames = 0, s_last_stat_frame = 0;
 	static u32 s_kept = 0, s_kept_trees = 0, s_drawn = 0, s_off_moving = 0, s_off_dynamic = 0, s_off_trees = 0, s_off_forward = 0,
-		s_off_grass = 0, s_off_other = 0, s_off_memory = 0, s_kept_dynamic = 0, s_dynamic_still = 0;
+		s_off_grass = 0, s_off_other = 0, s_off_memory = 0, s_kept_dynamic = 0, s_dynamic_still = 0, s_overlay = 0;
 
 	void start_stats(float seconds)
 	{
 		s_stats = true;
 		s_stats_end = Device.dwTimeGlobal + iFloor(seconds * 1000.f);
 		s_kept = s_kept_trees = s_drawn = s_off_moving = s_off_dynamic = s_off_trees = s_off_forward = s_off_grass = s_off_other = s_off_memory = s_frames = 0;
-		s_kept_dynamic = s_dynamic_still = 0;
+		s_kept_dynamic = s_dynamic_still = s_overlay = 0;
 		Msg("* [Light smap keep] measuring for %.0f s...", seconds);
 	}
 
@@ -63,10 +72,10 @@ namespace light_smap_keep
 			const float f = float(_max(1u, s_frames));
 			Msg("* [Light smap keep] per frame over %u frames, %u maps kept (%.1f MB): shadow maps kept %.2f (with trees %.2f), drawn into their own map %.2f,"
 				" drawn as usual: moving %.2f, dynamic objects %.2f, trees near %.2f, semi-transparent %.2f, grass %.2f, memory %.2f, other %.2f;"
-				" with dynamic casters: kept %.2f, unchanged since the frame before %.2f",
+				" with dynamic casters: kept %.2f, unchanged since the frame before %.2f, static kept and only dynamic drawn %.2f",
 				s_frames, u32(s_entries.size()), float(s_bytes) / (1024.f * 1024.f), s_kept / f, s_kept_trees / f, s_drawn / f, s_off_moving / f,
 				s_off_dynamic / f, s_off_trees / f, s_off_forward / f, s_off_grass / f, s_off_memory / f, s_off_other / f,
-				s_kept_dynamic / f, s_dynamic_still / f);
+				s_kept_dynamic / f, s_dynamic_still / f, s_overlay / f);
 			xrLogger::FlushLog();
 			return;
 		}
@@ -78,8 +87,18 @@ namespace light_smap_keep
 		c++;
 	}
 
+	static void release_base(entry& e)
+	{
+		_RELEASE(e.base_dsv);
+		_RELEASE(e.base_tex);
+		s_bytes -= e.base_bytes;
+		e.base_bytes = 0;
+		e.base_valid = false;
+	}
+
 	static void release(entry& e)
 	{
+		release_base(e);
 		_RELEASE(e.srv);
 		_RELEASE(e.dsv);
 		_RELEASE(e.tex);
@@ -134,6 +153,29 @@ namespace light_smap_keep
 		e.size = size;
 		e.bytes = bytes;
 		s_bytes += bytes;
+		return true;
+	}
+
+	// Overlay mode's second texture: the lamp's map's format and size, depth only
+	static bool ensure_base(entry& e)
+	{
+		if (e.base_tex)
+			return true;
+		if (!e.tex || s_bytes + e.bytes > max_bytes())
+			return false;
+		D3D11_TEXTURE2D_DESC d = {};
+		e.tex->GetDesc(&d);
+		d.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+		D3D11_DEPTH_STENCIL_VIEW_DESC dv = {};
+		e.dsv->GetDesc(&dv);
+		if (FAILED(HW.pDevice->CreateTexture2D(&d, nullptr, &e.base_tex)) || FAILED(HW.pDevice->CreateDepthStencilView(e.base_tex, &dv, &e.base_dsv)))
+		{
+			release_base(e);
+			return false;
+		}
+		e.base_bytes = e.bytes;
+		s_bytes += e.base_bytes;
+		e.base_valid = false;
 		return true;
 	}
 
@@ -282,10 +324,19 @@ namespace light_smap_keep
 			const bool still = e.dynamic == dynamic; // unchanged since the frame before (also while churning, without a texture)
 			if (!still && ++e.redrawn >= kChurnDraws)
 			{
-				// Churning: the map would be drawn again every frame anyway. Give its memory back, keep watching
+				// Churning: the map would be drawn again every frame anyway
+				if (ps_keep_overlay && !trees && ensure_texture(e, size) && ensure_base(e))
+				{
+					// Its static casters stay in the base texture: each frame only the dynamic ones are drawn
+					e.overlay = true;
+					count(s_overlay);
+					return &e;
+				}
+				// No memory for two textures: give it back, keep watching
 				if (e.tex)
 					release(e);
 				e.valid = false;
+				e.overlay = false;
 				e.dynamic = dynamic;
 				count(s_off_dynamic);
 				return nullptr;
@@ -295,6 +346,12 @@ namespace light_smap_keep
 		}
 		else
 			e.redrawn = 0;
+		if (e.overlay && e.redrawn == 0)
+		{
+			// Its casters held still: back to a plain kept map
+			e.overlay = false;
+			release_base(e);
+		}
 		if (dynamic)
 			count(s_kept_dynamic);
 		if (fresh && trees && ps_keep_trees_refresh > 0.f && Device.dwTimeGlobal - e.drawn >= u32(ps_keep_trees_refresh * 1000.f) &&
@@ -568,7 +625,32 @@ void CRender::render_lights(light_Package& LP)
 						bool keep_fresh = false;
 						if (light_smap_keep::entry* keep = light_smap_keep::get(L, decorative_light, bForward_Shadows, grass, keep_fresh))
 						{
-							if (!keep_fresh)
+							if (keep->overlay)
+							{
+								// Static casters from the base texture (drawn again only when they change), then the
+								// dynamic ones on top
+								const u32 size = L->X.S.size;
+								if (!keep->base_valid || keep->base_version != L->m_static_version || memcmp(&keep->base_combine, &L->X.S.combine, sizeof(Fmatrix)))
+								{
+									Target->phase_smap_keep(keep->base_dsv, size);
+									RCache.set_xform_world(Fidentity);
+									RCache.set_xform_view(L->X.S.view);
+									RCache.set_xform_project(L->X.S.project);
+									L->GMLight.r_dsgraph_render_static(0, false);
+									keep->base_version = L->m_static_version;
+									keep->base_combine = L->X.S.combine;
+									keep->base_valid = true;
+								}
+								RCache.set_ZB(nullptr); // neither texture bound while copying
+								HW.pContext->CopyResource(keep->tex, keep->base_tex);
+								Target->phase_smap_keep(keep->dsv, size, false);
+								RCache.set_xform_world(Fidentity);
+								RCache.set_xform_view(L->X.S.view);
+								RCache.set_xform_project(L->X.S.project);
+								L->GMLight.r_dsgraph_render_dynamic(0, true);
+								light_smap_keep::filled(*keep, L);
+							}
+							else if (!keep_fresh)
 							{
 								Target->phase_smap_keep(keep->dsv, L->X.S.size);
 								RCache.set_xform_world(Fidentity);

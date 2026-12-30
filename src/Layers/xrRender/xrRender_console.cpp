@@ -2148,6 +2148,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_light_smap_keep_dynamic", &light_smap_keep::ps_keep_dynamic, 0, 1);
 	CMD4(CCC_Float, "r4_light_smap_keep_trees_refresh", &light_smap_keep::ps_keep_trees_refresh, 0.f, 30.f);
 	CMD4(CCC_Integer, "r4_light_smap_keep_mb", &light_smap_keep::ps_keep_mb, 16, 2048);
+	CMD4(CCC_Integer, "r4_light_smap_keep_overlay", &light_smap_keep::ps_keep_overlay, 0, 1);
 	CMD1(CCC_LightKeepStats, "stat_light_keep");
 	CMD4(CCC_Integer, "r4_main_parallel_cull", &ps_r4_main_parallel_cull, 0, 1);
 	CMD4(CCC_Integer, "r4_sun_caster_cull", &ps_r4_sun_caster_cull, 0, 1);
