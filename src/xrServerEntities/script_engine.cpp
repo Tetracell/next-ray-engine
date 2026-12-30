@@ -140,6 +140,7 @@ CScriptEngine::CScriptEngine()
 	m_stack_level = 0;
 	m_reload_modules = false;
 	m_no_files_fs_added = 0;
+	m_callback_active_mask = ~0u;
 
 #ifdef USE_LUA_FUNCTOR_CACHE
 	m_cache_valid = true;
@@ -182,6 +183,33 @@ void CScriptEngine::unload()
 {
 	lua_settop(lua(), m_stack_level);
 	clear_no_files();
+#ifdef USE_LUA_FUNCTOR_CACHE
+	clear_functor_cache();
+#endif
+}
+
+void CScriptEngine::set_callback_active(LPCSTR name, bool active) noexcept
+{
+	if (!name)
+		return;
+	u32 bit = 0;
+	if (0 == xr_strcmp(name, "bullet_on_update"))
+		bit = 1u << eCBGate_BulletOnUpdate;
+	else if (0 == xr_strcmp(name, "actor_hud_on_nearwall"))
+		bit = 1u << eCBGate_ActorHudOnNearWall;
+	else
+		return;
+	if (active)
+		m_callback_active_mask |= bit;
+	else
+		m_callback_active_mask &= ~bit;
+}
+
+static int set_callback_active_native(lua_State* L)
+{
+	if (lua_type(L, 1) == LUA_TSTRING && lua_isboolean(L, 2))
+		ai().script_engine().set_callback_active(lua_tostring(L, 1), lua_toboolean(L, 2) != 0);
+	return 0;
 }
 
 int CScriptEngine::lua_panic(lua_State* L)
@@ -397,6 +425,7 @@ void CScriptEngine::init()
 #ifdef USE_LUA_FUNCTOR_CACHE
 	invalidate_functor_cache();
 #endif
+	m_callback_active_mask = ~0u;
 
 	{
 		PROF_EVENT("script init: new Lua state");
@@ -425,6 +454,7 @@ void CScriptEngine::init()
 		::luabind::bind_class_info(lua());
 		setup_callbacks();
 		export_classes(lua());
+		lua_register(lua(), "set_callback_active_native", set_callback_active_native);
 		setup_auto_load();
 	}
 
@@ -570,6 +600,10 @@ void CScriptEngine::process_file_if_exists(LPCSTR file_name, bool warn_if_not_ex
 		//#endif // MASTER_GOLD
 		m_reload_modules = false;
 		load_file_into_namespace(S, *file_name ? file_name : "_G");
+#ifdef USE_LUA_FUNCTOR_CACHE
+		if (!m_functor_cache.empty())
+			clear_functor_cache();
+#endif
 	}
 }
 
