@@ -14,6 +14,7 @@ namespace light_smap_keep
 	int ps_keep_trees = 20; // r4_light_smap_keep_trees: meters from the camera beyond which a lamp with trees is kept, 0 never
 	int ps_keep_dynamic = 1; // r4_light_smap_keep_dynamic: dynamic casters that are where and as they were drawn are kept too
 	float ps_keep_trees_refresh = 1.f; // r4_light_smap_keep_trees_refresh: seconds between redraws of such a map, 0 never
+	int ps_keep_mb = 512; // r4_light_smap_keep_mb: all kept maps together (was 128: full in busy places like the Bar)
 
 	struct entry
 	{
@@ -24,12 +25,17 @@ namespace light_smap_keep
 		Fmatrix combine;
 		u64 dynamic = 0; // signature of the dynamic casters drawn into it (0: none)
 		u64 dynamic_now = 0; // this frame's, taken before drawing
+		u32 redrawn = 0; // draws in a row because its dynamic casters changed (animated NPCs): past kChurnDraws its texture goes
 		bool valid = false;
 	};
 	static xr_map<light*, entry> s_entries;
 	static u32 s_tree_refresh_frame = 0; // one lamp with trees drawn again per frame
 	static u32 s_bytes = 0;
-	const u32 kMaxBytes = 128u << 20; // all kept maps together
+	// A lamp whose dynamic casters change every frame (an NPC idling in it) gains nothing from its own map but holds
+	// memory other lamps could keep theirs in: after this many draws in a row it's drawn as usual, without a texture,
+	// until its casters hold still for a frame
+	const u32 kChurnDraws = 8;
+	static u32 max_bytes() { return u32(_max(ps_keep_mb, 16)) << 20; }
 	const u32 kUnusedFrames = 600;
 
 	// stat_light_keep
@@ -102,7 +108,7 @@ namespace light_smap_keep
 		default: return false;
 		}
 		const u32 bytes = size * size * bpp;
-		if (s_bytes + bytes > kMaxBytes)
+		if (s_bytes + bytes > max_bytes())
 			return false;
 
 		D3D11_TEXTURE2D_DESC d = {};
@@ -271,6 +277,24 @@ namespace light_smap_keep
 		fresh = e.valid && e.size == size && e.version == L->m_static_version && !memcmp(&e.combine, &L->X.S.combine, sizeof(Fmatrix)) &&
 			e.dynamic == dynamic;
 		e.dynamic_now = dynamic;
+		if (dynamic && !fresh)
+		{
+			const bool still = e.dynamic == dynamic; // unchanged since the frame before (also while churning, without a texture)
+			if (!still && ++e.redrawn >= kChurnDraws)
+			{
+				// Churning: the map would be drawn again every frame anyway. Give its memory back, keep watching
+				if (e.tex)
+					release(e);
+				e.valid = false;
+				e.dynamic = dynamic;
+				count(s_off_dynamic);
+				return nullptr;
+			}
+			if (still)
+				e.redrawn = 0;
+		}
+		else
+			e.redrawn = 0;
 		if (dynamic)
 			count(s_kept_dynamic);
 		if (fresh && trees && ps_keep_trees_refresh > 0.f && Device.dwTimeGlobal - e.drawn >= u32(ps_keep_trees_refresh * 1000.f) &&
