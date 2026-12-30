@@ -923,7 +923,7 @@ void CLevel::ProcessGameEvents()
 					u16 obj_id = GetSpawnInfo(P, parent_id, section);
 
 					static xr_unordered_flat_map<shared_str, bool> s_prefetch_valid_cache;
-					static CInifile* s_prefetch_cache_ini = nullptr;
+					static const CInifile* s_prefetch_cache_ini = nullptr;
 					if (s_prefetch_cache_ini != pSettings)
 					{
 						s_prefetch_valid_cache.clear();
