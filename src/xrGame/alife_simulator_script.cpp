@@ -677,6 +677,33 @@ xr_vector<u16>& get_children(const CALifeSimulator *self, CSE_Abstract *object)
 }
 
 #pragma optimize("s",on)
+// alife_object_native(id): returns the server object in one C++ crossing when the simulator exists and id is a
+// valid integer object id (0..65534), nil when no object exists for that id, or false when the caller should fall
+// back to _g.script's alife_object (no simulator yet or non-integer/out-of-range id).
+static int alife_object_native(lua_State* L)
+{
+	const CALifeSimulator* sim = ai().get_alife();
+	if (!sim || lua_type(L, 1) != LUA_TNUMBER)
+	{
+		lua_pushboolean(L, false);
+		return 1;
+	}
+	const lua_Number n = lua_tonumber(L, 1);
+	if (!(n >= 0 && n < 65535) || n != lua_Number(s64(n)))
+	{
+		lua_pushboolean(L, false);
+		return 1;
+	}
+	CSE_ALifeDynamicObject* obj = sim->objects().object(ALife::_OBJECT_ID(n), true);
+	if (!obj)
+	{
+		lua_pushnil(L);
+		return 1;
+	}
+	::luabind::detail::convert_to_lua(L, obj);
+	return 1;
+}
+
 // alife_object_exists_native(id): true or false when the simulator exists and id is a valid object id (0..65534), nil
 // otherwise. A raw Lua C function: _g_patches' alife_object returns nil through it for ids without an object, the
 // part of mods' "for i = 1, 65534 do alife_object(i)" scans (dozens of GAMMA scripts, one per load each) that went
@@ -736,6 +763,7 @@ static int alife_first_id_of_section_native(lua_State* L)
 
 void CALifeSimulator::script_register(lua_State* L)
 {
+	lua_register(L, "alife_object_native", alife_object_native);
 	lua_register(L, "alife_object_exists_native", alife_object_exists_native);
 	lua_register(L, "alife_first_id_of_section_native", alife_first_id_of_section_native);
 	module(L)
@@ -745,8 +773,8 @@ void CALifeSimulator::script_register(lua_State* L)
 		.def("__call", &alife_object_iterator::next), // for Lua for-loop
 
 		class_<alife_object_without_actor_iterator>("alife_object_without_actor_iterator")
-		.def("next", &alife_object_iterator::next)
-		.def("__call", &alife_object_iterator::next), // for Lua for-loop
+		.def("next", &alife_object_without_actor_iterator::next)
+		.def("__call", &alife_object_without_actor_iterator::next), // for Lua for-loop
 
 		class_<CALifeSimulator>("alife_simulator")
 		.def("valid_object_id", &valid_object_id)

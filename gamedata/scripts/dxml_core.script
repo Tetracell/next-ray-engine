@@ -1113,6 +1113,11 @@ function openXMLFile(xml_file_name)
 	local function loadFile(path)
 		local file_reader = getFS():r_open('$game_config$', path)
 		if file_reader then
+			if file_reader.r_read_all then
+				local data = file_reader:r_read_all()
+				getFS():r_close(file_reader)
+				return data
+			end
 			-- The bytes joined once (appending copied the whole string for every byte)
 			local bytes, n = {}, 0
 			local char = string.char

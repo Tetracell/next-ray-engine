@@ -93,18 +93,18 @@ private:
 	// Functor cache
 	struct FunctorCacheKey
 	{
-		xr_string function_name;
+		std::string_view function_name;
 		size_t result_type_hash;
-		
-		bool operator<(const FunctorCacheKey& other) const
+
+		bool operator<(const FunctorCacheKey& other) const noexcept
 		{
-			int name_cmp = xr_strcmp(function_name.c_str(), other.function_name.c_str());
+			int name_cmp = function_name.compare(other.function_name);
 			if (name_cmp != 0)
 				return name_cmp < 0;
 			return result_type_hash < other.result_type_hash;
 		}
 
-		bool operator==(const FunctorCacheKey& other) const
+		bool operator==(const FunctorCacheKey& other) const noexcept
 		{
 			return result_type_hash == other.result_type_hash && function_name == other.function_name;
 		}
@@ -114,19 +114,43 @@ private:
 	{
 		size_t operator()(const FunctorCacheKey& s) const noexcept
 		{
-			size_t h1 = xr_hash<std::string_view>()(s.function_name.c_str());
+			size_t h1 = xr_hash<std::string_view>()(s.function_name);
 			size_t h2 = s.result_type_hash;
 			return hash_combine(0, h1, h2);
 		}
 	};
-	
-	typedef xr_unordered_map<FunctorCacheKey, ::luabind::object, FunctorCacheKeyHash> FunctorCache;
+
+	struct FunctorCacheEntry
+	{
+		::luabind::object object;
+		bool found = false;
+	};
+
+	typedef xr_unordered_map<FunctorCacheKey, FunctorCacheEntry, FunctorCacheKeyHash> FunctorCache;
+	xr_deque<xr_string> m_functor_name_storage;
 	FunctorCache m_functor_cache;
 
 public:
 	bool m_cache_valid;
+	void clear_functor_cache();
 	void invalidate_functor_cache();
 #endif
+
+	enum ECallbackGate : u32
+	{
+		eCBGate_BulletOnUpdate = 0,
+		eCBGate_ActorHudOnNearWall,
+	};
+
+private:
+	u32 m_callback_active_mask;
+
+public:
+	IC bool is_callback_active(ECallbackGate gate) const noexcept
+	{
+		return (m_callback_active_mask & (1u << gate)) != 0;
+	}
+	void set_callback_active(LPCSTR name, bool active) noexcept;
 
 	bool no_file_exists(LPCSTR file_name, u32 string_length);
 	void add_no_file(LPCSTR file_name, u32 string_length);

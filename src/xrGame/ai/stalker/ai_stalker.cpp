@@ -1146,13 +1146,17 @@ void CAI_Stalker::shedule_Update(u32 DT)
 			{
 				animation().play_delayed_callbacks();
 
-				::luabind::functor<bool> funct;
 				// a stalker can update before the actor is spawned
-				float distance = Actor() ? Actor()->Position().distance_to(Position()) : flt_max;
-				auto luaObject = lua_game_object();
-				if (luaObject && distance < NPCsLookAtActorMinDistance && ai().script_engine().functor("_G.CNPCBeforeLookAtActor", funct))
+				if (CActor* actor = Actor())
 				{
-					LookAtActorLuaResult = funct(luaObject, distance);
+					const float dist_sqr = actor->Position().distance_to_sqr(Position());
+					const float min_dist = NPCsLookAtActorMinDistance;
+					::luabind::functor<bool> funct;
+					if (min_dist > 0.f && dist_sqr < min_dist * min_dist && ai().script_engine().functor("_G.CNPCBeforeLookAtActor", funct))
+					{
+						if (auto luaObject = lua_game_object())
+							LookAtActorLuaResult = funct(luaObject, _sqrt(dist_sqr));
+					}
 				}
 
 #ifndef USE_SCHEDULER_IN_AGENT_MANAGER

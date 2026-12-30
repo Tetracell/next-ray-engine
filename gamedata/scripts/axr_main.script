@@ -575,6 +575,11 @@ local function ordered_callbacks(name)
 	return list
 end
 
+function has_subscribers(name)
+	local callbacks = intercepts[name]
+	return callbacks ~= nil and next(callbacks) ~= nil
+end
+
 function callback_add(name)
 	callback_sorted[name] = nil
 	if (not intercepts[name]) then
@@ -585,6 +590,9 @@ function callback_add(name)
 		callback_order[name] = {}
 		callback_constraints[name] = {}
 		callback_targeted[name] = {}
+		if set_callback_active_native then
+			set_callback_active_native(name, false)
+		end
 	else
 		printf("![axr_main callback_add] callback %s already exists!",name)
 		callstack()
@@ -657,6 +665,9 @@ function callback_set(name, func_or_userdata, before_funcs, after_funcs, priorit
 	-- registration cannot be rejected. Defer the reorder to the next make_callback().
 	if next(normalized_before) == nil and next(normalized_after) == nil and not callback_targeted[name][func_or_userdata] then
 		callback_dirty[name] = true
+		if set_callback_active_native then
+			set_callback_active_native(name, true)
+		end
 		return
 	end
 
@@ -675,6 +686,9 @@ function callback_set(name, func_or_userdata, before_funcs, after_funcs, priorit
 		printf("![axr_main callback_set] rejected callback for %s: %s", tostring(func_or_userdata), name, reorder_error)
 		callstack()
 	end
+	if set_callback_active_native then
+		set_callback_active_native(name, next(intercepts[name]) ~= nil)
+	end
 end
 
 function callback_unset(name,func_or_userdata)
@@ -690,6 +704,9 @@ function callback_unset(name,func_or_userdata)
 		end
 
 		intercepts[name][func_or_userdata] = nil
+		if set_callback_active_native then
+			set_callback_active_native(name, next(intercepts[name]) ~= nil)
+		end
 		callback_sorted[name] = nil
 		callback_order[name][func_or_userdata] = nil
 		callback_count_targets(name, rule, -1)
