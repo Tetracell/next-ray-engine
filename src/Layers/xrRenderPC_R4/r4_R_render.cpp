@@ -204,9 +204,12 @@ void CRender::Render()
     hiz::frame_begin(hiz_frame);
     if (hiz_frame)
         tex_stream::frame_begin();
-    GMBase.traverse(cull_sector, ViewBase, cull_pos, cull_full);
-    GMBase.r_dsgraph_capture_static();
-    GMBase.r_dsgraph_capture_dynamic();
+    {
+        mt_frame_span span(mt_t_extract, Device.frame_record.extract);
+        GMBase.traverse(cull_sector, ViewBase, cull_pos, cull_full);
+        GMBase.r_dsgraph_capture_static();
+        GMBase.r_dsgraph_capture_dynamic();
+    }
 
     if (RImplementation.o.ssfx_motionvectors)
     {
@@ -272,7 +275,10 @@ void CRender::Render()
 		Target->phase_occq();
 		LP_normal.clear();
 		LP_pending.clear();
-		GMBase.r_dsgraph_capture_lights();
+		{
+			mt_frame_span span(mt_t_extract, Device.frame_record.extract);
+			GMBase.r_dsgraph_capture_lights();
+		}
 	}
 
 	//******* Main render :: PART-1 (second)
@@ -283,7 +289,10 @@ void CRender::Render()
 		if (Details) { PIX_EVENT(GRASS); Details->Render(); }
 		// SSS 24: the positions before the HUD, for its passes that leave the weapon out
 		if (RImplementation.o.ssfx_core) HW.pContext->CopyResource(RImplementation.Target->rt_Accumulator->pSurface, RImplementation.Target->rt_Position->pSurface);
-		GMBase.r_dsgraph_capture_hud();
+		{
+			mt_frame_span span(mt_t_extract, Device.frame_record.extract);
+			GMBase.r_dsgraph_capture_hud();
+		}
 		{ PIX_EVENT(HUD_WEAPON); GMBase.r_dsgraph_render_hud(); }
 		{ PIX_EVENT(LODS); GMBase.r_dsgraph_render_lods(true,true); }
 		Target->phase_scene_end();

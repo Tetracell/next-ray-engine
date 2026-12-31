@@ -574,7 +574,8 @@ void dxRenderDeviceRender::End()
 		gpu_timeline::frame_end();
 # endif
 
-	CRenderDevice::FrameRecord* const record = Device.frame_record_on ? &Device.frame_record : nullptr;
+	CRenderDevice::FrameRecord* const record =
+		(Device.frame_record_on || g_decouple_estimate_recording) ? &Device.frame_record : nullptr;
 	if (record)
 	{
 		record->present[0] = CPU::QPC();

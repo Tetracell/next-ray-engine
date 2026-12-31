@@ -21,6 +21,7 @@
 #include "discord\discord.h"
 #include "render.h"
 #include "renderdoc_integration.h"
+#include <algorithm>
 #include <chrono>
 
 // must be defined before include of FS_impl.h
@@ -57,6 +58,7 @@ ENGINE_API float g_input_kb_ms = 0.f;
 ENGINE_API float g_input_mouse_ms = 0.f;
 ENGINE_API float g_input_mouse_read_ms = 0.f;
 ENGINE_API float g_mt_ms[mt_t_count] = {};
+ENGINE_API bool g_decouple_estimate_recording = false;
 ENGINE_API CLoadScreenRenderer load_screen_renderer;
 ENGINE_API CRenderDevice* DevicePtr = nullptr;
 
@@ -411,6 +413,99 @@ void CRenderDevice::SetStreamlineMarker(sl::PCLMarker marker)
 #endif
 }
 
+namespace
+{
+	struct DecoupleSample
+	{
+		float coupled;
+		float estimated;
+		float extract_ui;
+	};
+
+	xr_vector<DecoupleSample> decouple_samples;
+	u64 decouple_start = 0;
+	double decouple_seconds = 0;
+
+	float decouple_ms(u64 ticks)
+	{
+		return float(double(ticks) * 1000.0 / double(CPU::qpc_freq));
+	}
+
+	void sample_decouple_frame(const CRenderDevice::FrameRecord& r)
+	{
+		// Skip frames outside the window and draws that do not present a world view.
+		if (r.start != r.framemove[0] || r.start < decouple_start ||
+			double(r.join[1] - decouple_start) / CPU::qpc_freq > decouple_seconds)
+			return;
+		if (!r.render[0] || r.extract[0] < r.render[0] || r.extract[1] > r.render[1] ||
+			!r.presented || r.present[0] < r.render[1] || r.present[1] > r.join[0])
+			return;
+
+		const float serial = g_mt_ms[mt_t_extract] + g_mt_ms[mt_t_ui];
+		const float submit = _max(0.f, g_mt_ms[mt_t_render_submit] - serial);
+		const float present = decouple_ms(r.present[1] - r.present[0]);
+		const float join = decouple_ms(r.join[1] - r.join[0]);
+		// The measured post-render join wait is the residual secondary work charged to simulation.
+		const float estimate = _max(g_mt_ms[mt_t_framemove] + join, submit + present) + serial + 0.3f;
+		decouple_samples.push_back({decouple_ms(r.join[1] - r.start), estimate, serial});
+	}
+
+	void finish_decouple_estimate()
+	{
+		if (!g_decouple_estimate_recording ||
+			double(CPU::QPC() - decouple_start) / CPU::qpc_freq < decouple_seconds)
+			return;
+
+		g_decouple_estimate_recording = false;
+		if (decouple_samples.empty())
+		{
+			Msg("! [Decouple estimate] no presented world frames in the capture");
+			return;
+		}
+
+		Msg("* [Decouple estimate] %u frames over %.2f s (0.30 ms handoff)",
+			u32(decouple_samples.size()), decouple_seconds);
+		constexpr size_t percentiles[] = {50, 95, 99};
+		float results[3][3];
+		constexpr float DecoupleSample::* metrics[] =
+			{&DecoupleSample::coupled, &DecoupleSample::estimated, &DecoupleSample::extract_ui};
+		for (size_t metric = 0; metric < 3; ++metric)
+		{
+			const auto field = metrics[metric];
+			std::sort(decouple_samples.begin(), decouple_samples.end(),
+				[field](const DecoupleSample& a, const DecoupleSample& b) { return a.*field < b.*field; });
+			for (size_t p = 0; p < 3; ++p)
+			{
+				const size_t rank = (decouple_samples.size() * percentiles[p] + 99) / 100;
+				results[p][metric] = decouple_samples[rank - 1].*field;
+			}
+		}
+		for (size_t p = 0; p < 3; ++p)
+		{
+			const float coupled = results[p][0];
+			const float estimated = results[p][1];
+			const float gain = coupled > 0.f ? 100.f * (coupled - estimated) / coupled : 0.f;
+			Msg("*   p%u coupled %.2f ms, estimated decoupled %.2f ms, gain %+.1f%%, extraction + UI %.2f ms",
+				u32(percentiles[p]), coupled, estimated, gain, results[p][2]);
+		}
+		decouple_samples.clear();
+	}
+}
+
+void start_decouple_estimate(double seconds)
+{
+	if (g_decouple_estimate_recording)
+	{
+		Msg("! [Decouple estimate] a capture is already running");
+		return;
+	}
+	decouple_samples.clear();
+	decouple_seconds = seconds;
+	decouple_start = CPU::QPC();
+	g_decouple_estimate_recording = true;
+	Msg("* [Decouple estimate] recording for %.2f s", seconds);
+}
+
 void CRenderDevice::on_idle()
 {
 	crash_report::beat(); // the hang watchdog: the main loop goes on (remote_console.h)
@@ -433,6 +528,7 @@ void CRenderDevice::on_idle()
 		return;
 	}
 
+	finish_decouple_estimate();
 	remote_console::update();
 
 	PROF_FRAME("Main Thread");
@@ -519,11 +615,19 @@ void CRenderDevice::on_idle()
 		Device.seqParallelBeforRender.clear();
 	}
 
-	// The perf hub raises the gate in seqFrame, so it holds from FrameMove to the next
-	if (frame_record_on)
-		frame_record.start = CPU::QPC();
-	FrameMove();
+	frame_record.framemove[0] = frame_record.framemove[1] = 0;
+	frame_record.render[0] = frame_record.render[1] = 0;
+	frame_record.extract[0] = frame_record.extract[1] = 0;
+	frame_record.ui[0] = frame_record.ui[1] = 0;
+	{
+		mt_frame_span span(mt_t_framemove, frame_record.framemove);
+		// The perf hub raises its gate in seqFrame. The estimate has a separate gate.
+		if (frame_record_on || g_decouple_estimate_recording)
+			frame_record.start = frame_record.framemove[0];
+		FrameMove();
+	}
 	const bool record = frame_record_on;
+	const bool estimate = g_decouple_estimate_recording && !dwPrecacheFrame;
 
     if (g_pGamePersistent != nullptr)
     {
@@ -666,7 +770,10 @@ void CRenderDevice::on_idle()
 	if (b_is_Active && Begin())
 	{
 		START_PROFILE("Process seqRender", PROF_CAT(Rendering));
-		seqRender.Process(rp_Render);
+		{
+			mt_frame_span span(mt_t_render_submit, frame_record.render);
+			seqRender.Process(rp_Render);
+		}
 		STOP_PROFILE;
 
 		if (psDeviceFlags.test(rsCameraPos) || psDeviceFlags.test(rsStatistic) || Statistic->errors.size())
@@ -688,7 +795,7 @@ void CRenderDevice::on_idle()
 #endif
 	Device.isRendering = false;
 
-	if (record)
+	if (record || estimate)
 		frame_record.join[0] = CPU::QPC();
 	{
 		// The main thread idle until the frame's secondary tasks (scheduler, bones, Lua GC step) are done
@@ -696,10 +803,12 @@ void CRenderDevice::on_idle()
 		mt_timed t(mt_t_wait);
 		secondary_tasks.wait();
 	}
-	if (record)
+	if (record || estimate)
 	{
 		frame_record.join[1] = CPU::QPC();
 		frame_record.frame = dwFrame;
+		if (estimate)
+			sample_decouple_frame(frame_record);
 	}
 
 	if (psLua_ParallelGC_debug && psLua_ParallelGC && Device.LuaGCDebug)

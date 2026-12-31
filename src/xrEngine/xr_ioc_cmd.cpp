@@ -18,6 +18,8 @@
 #include "xr_object.h"
 #include "MonitorList.h"
 #include "renderdoc_integration.h"
+#include <cctype>
+#include <cstdlib>
 
 xr_token* vid_quality_token = NULL;
 
@@ -85,6 +87,32 @@ public:
 		Engine.Event.Defer("KERNEL:quit");
 	}
 };
+
+#ifndef DEDICATED_SERVER
+extern void start_decouple_estimate(double seconds);
+
+class CCC_DecoupleEstimate : public IConsole_Command
+{
+public:
+	CCC_DecoupleEstimate(LPCSTR name) : IConsole_Command(name) { bEmptyArgsHandled = TRUE; }
+
+	void Execute(LPCSTR args) override
+	{
+		char* end = nullptr;
+		const double seconds = std::strtod(args, &end);
+		while (std::isspace(static_cast<unsigned char>(*end)))
+			++end;
+		if (*end || !(seconds > 0.0 && seconds <= 3600.0))
+		{
+			InvalidSyntax();
+			return;
+		}
+		start_decouple_estimate(seconds);
+	}
+
+	void Info(TInfo& info) override { xr_strcpy(info, "<seconds> (greater than 0, up to 3600)"); }
+};
+#endif
 
 #if XRCORE_PROFILER == PROFILER_NONE
 // CPU time per profiled scope (PROF_EVENT), averaged per frame over the given seconds, written to the log
@@ -1186,6 +1214,9 @@ void CCC_Register()
 	// General
 	CMD1(CCC_Help, "help");
 	CMD1(CCC_Quit, "quit");
+#ifndef DEDICATED_SERVER
+	CMD1(CCC_DecoupleEstimate, "stat_decouple_estimate");
+#endif
 #if XRCORE_PROFILER == PROFILER_NONE
 	CMD1(CCC_CpuPassStats, "stat_cpu_passes");
 	CMD1(CCC_NextLoadStats, "stat_next_load");

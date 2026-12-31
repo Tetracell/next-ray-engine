@@ -661,7 +661,7 @@ namespace frame_pacing
 			Msg("! [Frame pacing] cannot write %s", path);
 			return;
 		}
-		w->w_printf("frame,t_ms,interval_ms,wait_ms,sleep_ms,cpu_ms,present_ms,gpu_ms,gpu_interval_ms,gpu_idle_ms,queued_ms,latency_ms,step_ms,msg_ms,msgs,mouse_events,input_kb_ms,input_mouse_ms,input_mouse_read_ms,%s," MT_TIMER_NAMES ",part\r\n", kStageNames);
+		w->w_printf("frame,t_ms,interval_ms,wait_ms,sleep_ms,cpu_ms,present_ms,gpu_ms,gpu_interval_ms,gpu_idle_ms,queued_ms,latency_ms,step_ms,msg_ms,msgs,mouse_events,input_kb_ms,input_mouse_ms,input_mouse_read_ms,%s," MT_TIMER_NAMES_BASE ",part," MT_TIMER_NAMES_DECOUPLE "\r\n", kStageNames);
 		for (u32 i = 0; i < n; i++)
 		{
 			const sample& s = s_samples[i];
@@ -669,9 +669,12 @@ namespace frame_pacing
 				s.present, s.gpu, s.gpu_interval, s.gpu_idle, s.queue, s.latency, s.step, s.msg_ms, s.msgs, s.mouse, s.kb_ms, s.mouse_ms, s.mouse_read_ms);
 			for (u32 k = 0; k < kStages; ++k)
 				w->w_printf(",%.3f", s.stage[k]);
-			for (u32 k = 0; k < mt_t_count; ++k)
+			for (u32 k = 0; k < mt_t_framemove; ++k)
 				w->w_printf(",%.3f", s.mt[k]);
-			w->w_printf(",%s\r\n", s.part < s_parts.size() ? s_parts[s.part].c_str() : "");
+			w->w_printf(",%s", s.part < s_parts.size() ? s_parts[s.part].c_str() : "");
+			for (u32 k = mt_t_framemove; k < mt_t_count; ++k)
+				w->w_printf(",%.3f", s.mt[k]);
+			w->w_printf("\r\n");
 		}
 		FS.w_close(w);
 		Msg("*   written to %s", path);

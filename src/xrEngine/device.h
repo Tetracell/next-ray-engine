@@ -279,8 +279,8 @@ public:
 
 	bool isRendering;
 
-	// CPU stamps of one frame for the perf hub, written only while frame_record_on
-	// Each field has one writer, and the hub reads them after the join
+	// CPU stamps of one frame for the perf hub and decoupling estimate.
+	// Each field has one writer, and readers use completed frames after the join.
 	struct FrameRecord
 	{
 		enum { task_pre_render, task_parallel_render, task_bones, task_game, task_count };
@@ -294,6 +294,13 @@ public:
 		// Ticks the render thread spun on GPU readbacks, none block in this renderer
 		u64 wait;
 		bool presented;
+		u64 framemove[2] = {};
+		u64 render[2] = {};
+		u64 extract[2] = {}; // Bounds of disjoint extraction scopes; mt_t_extract records their sum.
+		u64 ui[2] = {};
+		u64 rt_wait[2] = {};  // Reserved for the future render-thread barrier.
+		u64 rt_frame[2] = {}; // Reserved for the future render-thread frame.
+		u8 coupled_reason = 0;
 	};
 	FrameRecord frame_record;
 	bool frame_record_on;
@@ -686,10 +693,14 @@ enum EMtTimer
 	mt_t_wait, mt_t_rain_particles, mt_t_parallel_render, mt_t_bones, mt_t_hud, mt_t_sound, mt_t_scheduler, mt_t_parallel,
 	mt_t_lua_gc, mt_t_frame_mt,
 	// seqParallel's jobs (xrGame), summed over the frame
-	mt_t_alife, mt_t_level_scripts, mt_t_map, mt_t_level_sounds, mt_t_stalker_items, mt_t_paths, mt_t_count
+	mt_t_alife, mt_t_level_scripts, mt_t_map, mt_t_level_sounds, mt_t_stalker_items, mt_t_paths,
+	mt_t_framemove, mt_t_render_submit, mt_t_extract, mt_t_ui, mt_t_rt_wait, mt_t_rt_frame, mt_t_count
 };
 extern ENGINE_API float g_mt_ms[mt_t_count];
-#define MT_TIMER_NAMES "mt_wait_ms,mt_rain_particles_ms,mt_parallel_render_ms,mt_bones_ms,mt_hud_ms,mt_sound_ms,mt_scheduler_ms,mt_parallel_ms,mt_lua_gc_ms,mt_frame_mt_ms,mt_alife_ms,mt_level_scripts_ms,mt_map_ms,mt_level_sounds_ms,mt_stalker_items_ms,mt_paths_ms"
+#define MT_TIMER_NAMES_BASE "mt_wait_ms,mt_rain_particles_ms,mt_parallel_render_ms,mt_bones_ms,mt_hud_ms,mt_sound_ms,mt_scheduler_ms,mt_parallel_ms,mt_lua_gc_ms,mt_frame_mt_ms,mt_alife_ms,mt_level_scripts_ms,mt_map_ms,mt_level_sounds_ms,mt_stalker_items_ms,mt_paths_ms"
+#define MT_TIMER_NAMES_DECOUPLE "mt_framemove_ms,mt_render_submit_ms,mt_extract_ms,mt_ui_ms,mt_rt_wait_ms,mt_rt_frame_ms"
+#define MT_TIMER_NAMES MT_TIMER_NAMES_BASE "," MT_TIMER_NAMES_DECOUPLE
+extern ENGINE_API bool g_decouple_estimate_recording;
 struct mt_timed
 {
 	EMtTimer which;
@@ -704,6 +715,26 @@ struct mt_timed_sum
 	u64 from;
 	explicit mt_timed_sum(EMtTimer w) : which(w), from(CPU::QPC()) {}
 	~mt_timed_sum() { g_mt_ms[which] += float(double(CPU::QPC() - from) * 1000.0 / double(CPU::qpc_freq)); }
+};
+
+// Main-thread spans. Repeated scopes retain their outer bounds and sum their actual durations.
+struct mt_frame_span
+{
+	EMtTimer which;
+	u64 (&bounds)[2];
+	u64 from;
+
+	mt_frame_span(EMtTimer timer, u64 (&stamps)[2]) : which(timer), bounds(stamps), from(CPU::QPC())
+	{
+		if (!bounds[0])
+			bounds[0] = from;
+	}
+
+	~mt_frame_span()
+	{
+		bounds[1] = CPU::QPC();
+		g_mt_ms[which] += float(double(bounds[1] - from) * 1000.0 / double(CPU::qpc_freq));
+	}
 };
 
 typedef xr_delegate<bool()> LOADING_EVENT;

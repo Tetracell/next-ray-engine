@@ -1656,29 +1656,32 @@ void CLevel::OnRender()
 	inherited::OnRender();
 	if (!game)
 		return;
-	Game().OnRender();
 	{
-		RENDER_SCOPE(ui_tracers);
-		BulletManager().Render();
-	}
+		mt_frame_span span(mt_t_ui, Device.frame_record.ui);
+		Game().OnRender();
+		{
+			RENDER_SCOPE(ui_tracers);
+			BulletManager().Render();
+		}
 
-	if (Device.m_SecondViewport.IsSVPFrame())
-		Render->RenderToTarget(Render->rtSVP);
+		if (Device.m_SecondViewport.IsSVPFrame())
+			Render->RenderToTarget(Render->rtSVP);
 
-	if (use_reshade)
-	{
-		RENDER_SCOPE(reshade);
-		render_reshade_effects();
-	}
+		if (use_reshade)
+		{
+			RENDER_SCOPE(reshade);
+			render_reshade_effects();
+		}
 
-	{
-		RENDER_SCOPE(ui_hud);
-		HUD().RenderUI();
-	}
+		{
+			RENDER_SCOPE(ui_hud);
+			HUD().RenderUI();
+		}
 
-	{
-		RENDER_SCOPE(script_debug);
-		ScriptDebugRender();
+		{
+			RENDER_SCOPE(script_debug);
+			ScriptDebugRender();
+		}
 	}
 
 	for (u32 I = 0; I < Level().Objects.o_count(); I++)
