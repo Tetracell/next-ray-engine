@@ -46,6 +46,11 @@
 #include "../../stalker_animation_names.h"
 #include "../../agent_corpse_manager.h"
 #include "../../CharacterPhysicsSupport.h"
+#include "../../level.h"
+#include "../../seniority_hierarchy_holder.h"
+#include "../../team_hierarchy_holder.h"
+#include "../../squad_hierarchy_holder.h"
+#include "../../group_hierarchy_holder.h"
 #include "../../stalker_planner.h"
 #include "../../stalker_decision_space.h"
 #include "../../script_game_object.h"
@@ -1070,7 +1075,7 @@ void CAI_Stalker::wounded(bool value)
 
 	character_physics_support()->movement()->DestroyCharacter();
 
-	CAgentManager* mgr = get_agent_manager();
+	CAgentManager* mgr = Level().seniority_holder().team(g_Team()).squad(g_Squad()).group(g_Group()).get_agent_manager();
 	if (!mgr || !mgr->member().registered_in_combat(this))
 		return;
 
