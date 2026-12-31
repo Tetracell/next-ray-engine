@@ -3,8 +3,25 @@
 #pragma hdrstop
 
 #include "particle_core.h"
+#include <atomic>
 
 using namespace PAPI;
+
+namespace
+{
+	s32 ParticleRandI()
+	{
+		static std::atomic<u32> next_seed{0x13579BDFu};
+		thread_local u32 state = next_seed.fetch_add(0x9E3779B9u, std::memory_order_relaxed);
+		state = state * 214013u + 2531011u;
+		return static_cast<s32>((state >> 16) & 0x7fffu);
+	}
+}
+
+float PAPI::ParticleRandF()
+{
+	return float(ParticleRandI()) / 32767.f;
+}
 
 // To offset [0 .. 1] vectors to [-.5 .. .5]
 static pVector vHalf(0.5, 0.5, 0.5);
@@ -24,11 +41,11 @@ float PAPI::NRand(float sigma)
 	float y;
 	do
 	{
-		y = -logf(drand48());
+		y = -logf(_max(drand48(), 1.f / 32767.f));
 	}
 	while (drand48() > expf(-_sqr(y - 1.0f) * 0.5f));
 
-	if (rand() & 0x1)
+	if (ParticleRandI() & 0x1)
 		return y * sigma * ONE_OVER_SIGMA_EXP;
 	else
 		return -y * sigma * ONE_OVER_SIGMA_EXP;

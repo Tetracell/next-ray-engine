@@ -3,8 +3,6 @@
 
 using namespace PAPI;
 
-xrCriticalSection ParticleEffect::mParticleRemoveCS;
-
 ParticleEffect::ParticleEffect(int mp)
 {
 	owner = 0;
@@ -51,9 +49,9 @@ int ParticleEffect::Resize(u32 max_count)
 
 void ParticleEffect::Remove(int i)
 {
-	xrCriticalSectionGuard RemoveGuard(mParticleRemoveCS);
+	xrCriticalSectionGuard RemoveGuard(m_lock);
 
-	if (0 == p_count)
+	if (i < 0 || static_cast<u32>(i) >= p_count)
 		return;
 
 	Particle& m = particles[i];

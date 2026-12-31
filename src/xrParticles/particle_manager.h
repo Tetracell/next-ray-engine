@@ -24,7 +24,6 @@ namespace PAPI
 
         xrSRWLock m_effect_guard;
         xrSRWLock m_action_guard;
-        xr_atomic_s32 ActionIter = 0;
 
     public:
         CParticleManager();

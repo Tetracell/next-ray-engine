@@ -2,6 +2,7 @@
 #pragma hdrstop
 
 #include "noise.h"
+#include <mutex>
 
 #ifndef _EDITOR
 #include <xmmintrin.h>
@@ -44,13 +45,19 @@ static int p[B + B + 2];
 static float g[B + B + 2][3];
 
 //--------------------------------------------------------------------
-void noise3Init()
+static void init_noise_tables()
 {
 	int i, j, k;
 	float v[3], s;
 	int rnd;
 
-	srand(1);
+	// Preserve the seeded MSVC sequence without changing global RNG state.
+	u32 state = 1;
+	auto local_rand = [&state]()
+	{
+		state = state * 214013u + 2531011u;
+		return static_cast<int>((state >> 16) & 0x7fffu);
+	};
 
 	for (i = 0; i < B; i++)
 	{
@@ -58,12 +65,12 @@ void noise3Init()
 		{
 			for (j = 0; j < 3; j++)
 			{
-				rnd = rand();
+				rnd = local_rand();
 				v[j] = float((rnd % (B + B)) - B) / B;
 			}
 			s = DOT(v, v);
 		}
-		while (s > 1.0);
+		while (s > 1.0 || s == 0.0f);
 		s = _sqrt(s);
 		for (j = 0; j < 3; j++)
 			g[i][j] = v[j] / s;
@@ -72,9 +79,9 @@ void noise3Init()
 	for (i = 0; i < B; i++)
 		p[i] = i;
 
-	for (i = B; i > 0; i -= 2)
+	for (i = B - 1; i > 0; --i)
 	{
-		rnd = rand();
+		rnd = local_rand();
 		k = p[i];
 		p[i] = p[(j = rnd % B)];
 		p[j] = k;
@@ -89,6 +96,12 @@ void noise3Init()
 }
 
 //--------------------------------------------------------------------
+
+void noise3Init()
+{
+	static std::once_flag initialized;
+	std::call_once(initialized, init_noise_tables);
+}
 
 float noise3(const Fvector& vec)
 {

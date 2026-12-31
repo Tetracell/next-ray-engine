@@ -78,12 +78,6 @@ int	CParticleManager::CreateActionList()
 {
 	int actionId = m_action_counter++;
 
-    xrSpinWait w;
-	while (ActionIter.load(std::memory_order_acquire) != 0)
-	{
-        w();
-	}
-
 	xrSRWLockGuard guard(m_action_guard);
 	auto ActionResultPair = m_alist_map.emplace(actionId, xr_new<ParticleActions>());
 	R_ASSERT2(ActionResultPair.second, "Can't create particle action with global counter");
@@ -103,12 +97,6 @@ void CParticleManager::DestroyActionList(int alist_id)
 			m_alist_map.erase(it);
 		}
 	}
-
-    xrSpinWait w;
-	while (ActionIter.load(std::memory_order_acquire) != 0)
-	{
-        w();
-	}
 }
 
 // control
@@ -120,9 +108,7 @@ void CParticleManager::PlayEffect(int effect_id, int alist_id)
 	if (!particleAction)
 		return; // ERROR
 
-	ActionIter.fetch_add(1, std::memory_order_relaxed);
-
-	// Step through all the actions in the action list.
+	xrCriticalSectionGuard action_lock(particleAction->m_lock);
 	for (PAVecIt it = particleAction->begin(); it != particleAction->end(); ++it)
 	{
 		VERIFY((*it));
@@ -139,8 +125,6 @@ void CParticleManager::PlayEffect(int effect_id, int alist_id)
 			break;
 		}
 	}
-
-	ActionIter.fetch_sub(1, std::memory_order_release);
 }
 
 void CParticleManager::StopEffect(int effect_id, int alist_id, BOOL deffered)
@@ -151,8 +135,7 @@ void CParticleManager::StopEffect(int effect_id, int alist_id, BOOL deffered)
 	if (!particleAction)
 		return; // ERROR
 
-	// Step through all the actions in the action list.
-	ActionIter.fetch_add(1, std::memory_order_relaxed);
+	xrCriticalSectionGuard action_lock(particleAction->m_lock);
 	for (PAVecIt it = particleAction->begin(); it != particleAction->end(); ++it)
 	{
 		switch ((*it)->type)
@@ -162,7 +145,6 @@ void CParticleManager::StopEffect(int effect_id, int alist_id, BOOL deffered)
 			break;
 		}
 	}
-	ActionIter.fetch_sub(1, std::memory_order_release);
 
 	if (!deffered)
 	{
@@ -170,7 +152,7 @@ void CParticleManager::StopEffect(int effect_id, int alist_id, BOOL deffered)
 		SharedParticleEffect particleEffect = GetEffectPtr(effect_id);
 		if (particleEffect != nullptr)
 		{
-			xrCriticalSectionGuard cs(ParticleEffect::mParticleRemoveCS);
+			xrCriticalSectionGuard effect_lock(particleEffect->m_lock);
 			particleEffect->p_count = 0;
 		}
 	}
@@ -187,7 +169,9 @@ void CParticleManager::Update(int effect_id, int alist_id, float dt)
 		return;
 	}
 
-	// Step through all the actions in the action list.
+	// StopEffect uses the same order when taking both locks.
+	xrCriticalSectionGuard action_lock(pa->m_lock);
+	xrCriticalSectionGuard effect_lock(pe->m_lock);
 	float kill_old_time = 3.0f;
 	for (PAPI::ParticleAction* pAction : *pa)
 	{
@@ -206,7 +190,7 @@ void CParticleManager::Transform(int alist_id, const Fmatrix& full, const Fvecto
 	Fmatrix mT;
 	mT.translate(full.c);
 
-	// Step through all the actions in the action list.
+	xrCriticalSectionGuard action_lock(pa->m_lock);
 	for (PAVecIt it = pa->begin(); it != pa->end(); ++it)
 	{
 		BOOL r = (*it)->m_Flags.is(ParticleAction::ALLOW_ROTATE);
@@ -237,6 +221,7 @@ void CParticleManager::SetMaxParticles(int effect_id, u32 max_particles)
 	if (!pe)
 		return;
 
+	xrCriticalSectionGuard effect_lock(pe->m_lock);
 	pe->Resize(max_particles);
 }
 
@@ -246,6 +231,7 @@ void CParticleManager::SetCallback(int effect_id, OnBirthParticleCB b, OnDeadPar
 	if (!pe)
 		return;
 
+	xrCriticalSectionGuard effect_lock(pe->m_lock);
 	pe->b_cb = b;
 	pe->d_cb = d;
 	pe->owner = owner;
@@ -262,6 +248,7 @@ void CParticleManager::GetParticles(int effect_id, Particle*& particles, u32& cn
 		return;
 	}
 
+	xrCriticalSectionGuard effect_lock(pe->m_lock);
 	particles = pe->particles;
 	cnt = pe->p_count;
 }
@@ -272,6 +259,7 @@ u32	CParticleManager::GetParticlesCount(int effect_id)
 	if (!pe)
 		return 0;
 
+	xrCriticalSectionGuard effect_lock(pe->m_lock);
 	return pe->p_count;
 }
 
@@ -324,6 +312,7 @@ u32 CParticleManager::LoadActions(int alist_id, IReader& R)
 	if (!pa)
 		return 0;
 
+	xrCriticalSectionGuard action_lock(pa->m_lock);
 	pa->clear();
 	if (R.length())
 	{
@@ -346,6 +335,7 @@ void CParticleManager::SaveActions(int alist_id, IWriter& W)
 	if (!pa)
 		return;
 
+	xrCriticalSectionGuard action_lock(pa->m_lock);
 	W.w_u32(pa->size());
 
 	for (PAVecIt it = pa->begin(); it != pa->end(); ++it)

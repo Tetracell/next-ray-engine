@@ -128,7 +128,7 @@ void PAPI::PAAvoid::Execute(ParticleEffect* effect, const float dt, float& tm_ma
 				pVector foffset((u + v) - offset);
 				pVector fofs = (un * (un * foffset)) - foffset;
 				float fdistSqr = fofs.length2();
-				pVector gofs = (un * (un * foffset)) - foffset;
+				pVector gofs = (vn * (vn * foffset)) - foffset;
 				float gdistSqr = gofs.length2();
 
 				pVector S;
@@ -769,6 +769,9 @@ void PAExplosion::Transform(const Fmatrix& m)
 // Follow the next particle in the list
 void PAFollow::Execute(ParticleEffect* effect, const float dt, float& tm_max)
 {
+	if (effect->p_count < 2)
+		return;
+
 	float magdt = magnitude * dt;
 	float max_radiusSqr = max_radius * max_radius;
 
@@ -1405,39 +1408,19 @@ void PASource::Execute(ParticleEffect* effect, const float dt, float& tm_max)
 	if (effect->p_count + rate > effect->max_particles)
 		rate = effect->max_particles - effect->p_count;
 
-	pVector pos, posB, vel, col, siz, rt;
-
-	if (m_Flags.is(u32(flVertexB_tracks)))
+	pVector pos, vel, col, siz, rt;
+	for (int i = 0; i < rate; i++)
 	{
-		for (int i = 0; i < rate; i++)
-		{
-			position.Generate(pos);
-			size.Generate(siz);
-			if (m_Flags.is(flSingleSize)) siz.set(siz.x, siz.x, siz.x);
-			rot.Generate(rt);
-			velocity.Generate(vel);
-			vel += parent_vel;
-			color.Generate(col);
-			float ag = age + NRand(age_sigma);
+		position.Generate(pos);
+		size.Generate(siz);
+		if (m_Flags.is(flSingleSize)) siz.set(siz.x, siz.x, siz.x);
+		rot.Generate(rt);
+		velocity.Generate(vel);
+		vel += parent_vel;
+		color.Generate(col);
+		float ag = age + NRand(age_sigma);
 
-			effect->Add(pos, pos, siz, rt, vel, color_argb_f(alpha, col.x, col.y, col.z), ag);
-		}
-	}
-	else
-	{
-		for (int i = 0; i < rate; i++)
-		{
-			position.Generate(pos);
-			size.Generate(siz);
-			if (m_Flags.is(flSingleSize)) siz.set(siz.x, siz.x, siz.x);
-			rot.Generate(rt);
-			velocity.Generate(vel);
-			vel += parent_vel;
-			color.Generate(col);
-			float ag = age + NRand(age_sigma);
-
-			effect->Add(pos, posB, siz, rt, vel, color_argb_f(alpha, col.x, col.y, col.z), ag);
-		}
+		effect->Add(pos, pos, siz, rt, vel, color_argb_f(alpha, col.x, col.y, col.z), ag);
 	}
 }
 
@@ -1668,9 +1651,6 @@ void PAVortex::Transform(const Fmatrix& m)
 // Turbulence
 #include "noise.h"
 
-static int noise_start = 1;
-extern void noise3Init();
-
 #ifndef _EDITOR
 
 #include <xmmintrin.h>
@@ -1778,10 +1758,12 @@ void PATurbulenceExecuteStream(LPVOID lpvParams)
 		_vmn = _mm_add_ss(_vmn, _tmp); // _vmn = 00 | zz | yy | xx + yy + zz
 		_vmn = _mm_sqrt_ss(_vmn); // _vmn = 00 | zz | yy | vmn
 
-		_vmo = _mm_div_ss(_vmo, _vmn); // _vmo = 00 | zz | yy | scale
-
-		_vmo = _mm_shuffle_ps(_vmo, _vmo, _MM_SHUFFLE(0, 0, 0, 0)); // _vmo = scale | scale | scale | scale
-		_mvel = _mm_mul_ps(_mvel, _vmo);
+		if (_mm_comigt_ss(_vmn, _mm_set_ss(EPS_S)))
+		{
+			_vmo = _mm_div_ss(_vmo, _vmn);
+			_vmo = _mm_shuffle_ps(_vmo, _vmo, _MM_SHUFFLE(0, 0, 0, 0));
+			_mvel = _mm_mul_ps(_mvel, _vmo);
+		}
 
 		_mm_store_fvector(m.vel, _mvel);
 	}
@@ -1794,11 +1776,7 @@ void PATurbulence::Execute(ParticleEffect* effect, const float dt, float& tm_max
 		TAL_SCOPED_TASK_NAMED( "PATurbulence::Execute()" );
 #endif // _GPA_ENABLED
 
-	if (noise_start)
-	{
-		noise_start = 0;
-		noise3Init();
-	};
+	noise3Init();
 
 	age += dt;
 
@@ -1853,10 +1831,12 @@ void PATurbulence::Execute(ParticleEffect* effect, const float dt, float& tm_max
 		_vmn = _mm_add_ss(_vmn, _tmp); // _vmn = 00 | zz | yy | xx + yy + zz
 		_vmn = _mm_sqrt_ss(_vmn); // _vmn = 00 | zz | yy | vmn
 
-		_vmo = _mm_div_ss(_vmo, _vmn); // _vmo = 00 | zz | yy | scale
-
-		_vmo = _mm_shuffle_ps(_vmo, _vmo, _MM_SHUFFLE(0, 0, 0, 0)); // _vmo = scale | scale | scale | scale
-		_mvel = _mm_mul_ps(_mvel, _vmo);
+		if (_mm_comigt_ss(_vmn, _mm_set_ss(EPS_S)))
+		{
+			_vmo = _mm_div_ss(_vmo, _vmn);
+			_vmo = _mm_shuffle_ps(_vmo, _vmo, _MM_SHUFFLE(0, 0, 0, 0));
+			_mvel = _mm_mul_ps(_mvel, _vmo);
+		}
 
 		_mm_store_fvector(m.vel, _mvel);
 	}
@@ -1866,10 +1846,7 @@ void PATurbulence::Execute(ParticleEffect* effect, const float dt, float& tm_max
 
 void PATurbulence::Execute(ParticleEffect *effect, const float dt, float& tm_max)
 {
-	if ( noise_start ) {
-		noise_start = 0;
-		noise3Init();
-	};
+	noise3Init();
 
     pVector pV;
     pVector vX;
@@ -1894,8 +1871,8 @@ void PATurbulence::Execute(ParticleEffect *effect, const float dt, float& tm_max
         float velMagOrig 	= m.vel.magnitude();
         m.vel.add	(D);
         float	velMagNow 	= m.vel.magnitude();
-        float	valMagScale = velMagOrig/velMagNow;
-        m.vel.mul(valMagScale);
+        if (velMagNow > EPS_S)
+            m.vel.mul(velMagOrig / velMagNow);
 	}
 }
 #endif

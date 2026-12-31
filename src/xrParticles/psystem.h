@@ -24,12 +24,12 @@
 #define P_MAXINT	0x7fffffff
 #endif
 
-#define drand48()		::Random.randF()
-
-//#define drand48() (((float) rand())/((float) RAND_MAX))
+#define drand48()		PAPI::ParticleRandF()
 
 namespace PAPI
 {
+	PARTICLES_API float ParticleRandF();
+
 	class pVector : public Fvector
 	{
 	public:
