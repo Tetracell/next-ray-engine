@@ -6,6 +6,9 @@
 
 CSoundRender_Source::CSoundRender_Source()
 {
+	fTimeTotal = 0.f;
+	dwBytesTotal = 0;
+	ZeroMemory(&m_wformat, sizeof(m_wformat));
 	m_fMinDist = 1.f;
 	m_fMaxDist = 300.f;
 	m_fMaxAIDist = 300.f;
@@ -85,7 +88,8 @@ void CSoundRender_Source::i_decompress_fr(OggVorbis_File* ovf, char* _dest, u32 
 			TotalRet += ret;
 		}
 	}
-	//.	memcpy(_dest, PCM,TotalRet);
+	if (TotalRet < static_cast<long>(left))
+		Memory.mem_fill(_dest + TotalRet, 0, left - TotalRet);
 	//.	delete [] PCM;
 }
 

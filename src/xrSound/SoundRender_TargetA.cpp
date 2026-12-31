@@ -86,6 +86,12 @@ void CSoundRender_TargetA::start(CSoundRender_Emitter* E)
 
 void CSoundRender_TargetA::render()
 {
+	if (!buf_block)
+	{
+		inherited::render();
+		return;
+	}
+
 	for (u32 buf_idx = 0; buf_idx < sdef_target_count; buf_idx++)
 		fill_block(pBuffers[buf_idx]);
 
@@ -114,6 +120,8 @@ void CSoundRender_TargetA::stop()
 void CSoundRender_TargetA::rewind()
 {
 	inherited::rewind();
+	if (!buf_block)
+		return;
 
 	A_CHK(alSourceStop(pSource));
 	A_CHK(alSourcei (pSource, AL_BUFFER, NULL));
@@ -126,8 +134,10 @@ void CSoundRender_TargetA::rewind()
 void CSoundRender_TargetA::update()
 {
 	inherited::update();
+	if (!buf_block)
+		return;
 
-	ALint processed;
+	ALint processed = 0;
 	// Get status
 	A_CHK(alGetSourcei(pSource, AL_BUFFERS_PROCESSED, &processed));
 
@@ -135,14 +145,17 @@ void CSoundRender_TargetA::update()
 	{
 		while (processed)
 		{
-			ALuint BufferID;
+			ALuint BufferID = 0;
 			A_CHK(alSourceUnqueueBuffers(pSource, 1, &BufferID));
-			fill_block(BufferID);
-			A_CHK(alSourceQueueBuffers(pSource, 1, &BufferID));
+			if (BufferID)
+			{
+				fill_block(BufferID);
+				A_CHK(alSourceQueueBuffers(pSource, 1, &BufferID));
+			}
 			--processed;
 		}
 
-		ALint state;
+		ALint state = AL_STOPPED;
 		A_CHK(alGetSourcei(pSource, AL_SOURCE_STATE, &state));
 		if (state == AL_STOPPED)
 		A_CHK(alSourcePlay(pSource));
@@ -151,7 +164,7 @@ void CSoundRender_TargetA::update()
 	{
 		// processed == 0
 		// check play status -- if stopped then queue is not being filled fast enough
-		ALint state;
+		ALint state = AL_STOPPED;
 		A_CHK(alGetSourcei(pSource, AL_SOURCE_STATE, &state));
 		if (state != AL_PLAYING)
 		{
@@ -200,9 +213,11 @@ void CSoundRender_TargetA::fill_parameters()
 	float _pitch = m_pEmitter->p_source.freq;
 	clamp(_pitch, EPS_L, 2.f);
 
-	if (!fsimilar(cache_pitch, _pitch * psSpeedOfSound))
+	const float scaledPitch = _pitch * psSpeedOfSound;
+	const float targetPitch = _valid(scaledPitch) && scaledPitch > EPS_S ? scaledPitch : EPS_S;
+	if (!fsimilar(cache_pitch, targetPitch))
 	{
-		cache_pitch = _pitch * psSpeedOfSound;
+		cache_pitch = targetPitch;
 
 		// Only update time to stop for non-looped sounds
 		if (!m_pEmitter->iPaused && (m_pEmitter->m_current_state == CSoundRender_Emitter::stStarting || m_pEmitter->m_current_state == CSoundRender_Emitter::stPlaying || m_pEmitter->m_current_state == CSoundRender_Emitter::stSimulating))

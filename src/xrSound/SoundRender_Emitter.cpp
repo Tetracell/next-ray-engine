@@ -108,6 +108,7 @@ void CSoundRender_Emitter::switch_to_Intro()
 void CSoundRender_Emitter::switch_to_3D()
 {
 	b2D = FALSE;
+	bIntro = false;
 }
 
 u32 CSoundRender_Emitter::play_time()
@@ -149,8 +150,7 @@ u32 CSoundRender_Emitter::get_cursor(bool b_absolute) const
 		return m_stream_cursor;
 	else
 	{
-		VERIFY(m_stream_cursor-m_cur_handle_cursor >=0);
-		return m_stream_cursor - m_cur_handle_cursor;
+		return m_stream_cursor >= m_cur_handle_cursor ? m_stream_cursor - m_cur_handle_cursor : 0u;
 	}
 }
 

@@ -18,11 +18,16 @@ inline u32 calc_cursor(const float& fTimeStarted, float& fTime, const float& fTi
 	if (fTime < fTimeStarted)
 		fTime = fTimeStarted; // Андрюха посоветовал, ассерт что ниже вылетел из за паузы как то хитро
 	R_ASSERT((fTime-fTimeStarted)>=0.0f);
-	while ((fTime - fTimeStarted) > fTimeTotal) //looped
+	if (!(fTimeTotal > EPS_S))
+		return 0u;
+
+	float elapsed = fTime - fTimeStarted;
+	if (elapsed > fTimeTotal)
 	{
-		fTime -= fTimeTotal;
+		elapsed = fmodf(elapsed, fTimeTotal);
+		fTime = fTimeStarted + elapsed;
 	}
-	u32 curr_sample_num = iFloor((fTime - fTimeStarted) * wfx.nSamplesPerSec);
+	u32 curr_sample_num = iFloor(elapsed * wfx.nSamplesPerSec);
 	return curr_sample_num * (wfx.wBitsPerSample / 8) * wfx.nChannels;
 }
 
@@ -38,6 +43,12 @@ void CSoundRender_Emitter::update(float dt)
 #ifdef MEASURE_PROCESSING_TIME
 	float time1 = Timer.GetElapsed_ms_f();
 #endif
+
+	if (owner_data && get_bytes_total() == 0)
+	{
+		i_stop();
+		return;
+	}
 
 	if (bRewind)
 	{
@@ -133,9 +144,11 @@ void CSoundRender_Emitter::update(float dt)
 		break;
 	}
 	case stStarting:
-		if (iPaused) break;
+	{
+		if (iPaused || bStopping) break;
 		fTimeStarted = fTime;
-		fTimeToStop = fTime + (get_length_sec() / psSpeedOfSound); 
+		const float rate = _valid(psSpeedOfSound) && psSpeedOfSound > EPS_S ? psSpeedOfSound : EPS_S;
+		fTimeToStop = fTime + get_length_sec() / rate;
 		fTimeToPropagade = fTime;
 		fade_volume = 1.f;
 		occluder_volume = SoundRender->get_occlusion(p_source.position, .2f, occluder);
@@ -151,6 +164,7 @@ void CSoundRender_Emitter::update(float dt)
 		else
 			m_current_state = stSimulating;
 		break;
+	}
 	case stStartingLoopedDelayed:
 	{
 		PROF_EVENT("Sound: delayed looped start", PROF_CAT(Audio));
@@ -161,7 +175,7 @@ void CSoundRender_Emitter::update(float dt)
 		break;
 	}
 	case stStartingLooped:
-		if (iPaused) break;
+		if (iPaused || bStopping) break;
 		fTimeStarted = fTime;
 		fTimeToStop = 0xffffffff;
 		fTimeToPropagade = fTime;
@@ -221,6 +235,7 @@ void CSoundRender_Emitter::update(float dt)
 			fTimeToPropagade += fDeltaTime;
 			break;
 		}
+		if (bStopping) break;
 		if (fTime >= fTimeToStop)
 		{
 			// STOP
@@ -280,6 +295,7 @@ void CSoundRender_Emitter::update(float dt)
 			fTimeToPropagade += fDeltaTime;
 			break;
 		}
+		if (bStopping) break;
 		if (update_culling(dt))
 		{
 			// switch to: PLAY
@@ -299,8 +315,8 @@ void CSoundRender_Emitter::update(float dt)
 	float time2 = Timer.GetElapsed_ms_f();
 #endif
 
-	// if deffered stop active and volume==0 -> physically stop sound
-	if (bStopping && fis_zero(fade_volume))
+	// Finish a deferred stop once the sound is silent or has no render target.
+	if (bStopping && (!target || fis_zero(fade_volume)))
 		i_stop();
 
 	VERIFY2(!!(owner_data) || (!(owner_data)&&(m_current_state==stStopped)), "owner");
@@ -372,7 +388,7 @@ BOOL CSoundRender_Emitter::update_culling(float dt)
 		// Calc attenuated volume
 		//LostAlphaRus in
 		float min_max = p_source.max_distance - p_source.min_distance;
-		volume_att = (p_source.max_distance - dist) / min_max;
+		volume_att = min_max > EPS_S ? (p_source.max_distance - dist) / min_max : p_source.volume;
 		clamp(volume_att, 0.f, p_source.volume);
 
 		float fade_scale = bStopping || (p_source.base_volume * p_source.volume * (owner_data->s_type == st_Effect ? psSoundVEffects * psSoundVFactor : psSoundVMusic * psSoundVMusicFactor) < psSoundCull) ? -1.f : 1.f;
@@ -416,13 +432,14 @@ float CSoundRender_Emitter::priority()
 
 	if (b2D)
 	{
-		volume_att = p_source.min_distance / (psSoundRolloff * dist);
+		const float denominator = psSoundRolloff * dist;
+		volume_att = denominator > EPS_S ? p_source.min_distance / denominator : 1.f;
 		clamp(volume_att, 0.f, 1.f);
 	}
 	else
 	{
 		float min_max = p_source.max_distance - p_source.min_distance;
-		volume_att = (p_source.max_distance - dist) / min_max;
+		volume_att = min_max > EPS_S ? (p_source.max_distance - dist) / min_max : p_source.volume;
 		clamp(volume_att, 0.f, p_source.volume);
 	}
 

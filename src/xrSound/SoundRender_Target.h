@@ -12,15 +12,14 @@ protected:
 public:
 	float priority;
 protected:
-	OggVorbis_File ovf;
+	OggVorbis_File ovf{};
 	IReader* wave;
 	void attach();
 	void dettach();
 public:
 	OggVorbis_File* get_data()
 	{
-		if (!wave) attach();
-		return &ovf;
+		return wave ? &ovf : nullptr;
 	}
 
 public:

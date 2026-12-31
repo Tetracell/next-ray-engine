@@ -654,12 +654,17 @@ void CSoundRender_CoreA::update_listener(const Fvector& P, const Fvector& D, con
 
 	Listener.curVelocity.sub(P, Listener.position);
 
-	float a = soundSmoothingParams::getTimeDeltaSmoothing();
-	int p = soundSmoothingParams::power;
-	Listener.accVelocity.x = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.x * p / dt, Listener.accVelocity.x, a);
-	Listener.accVelocity.y = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.y * p / dt, Listener.accVelocity.y, a);
-	Listener.accVelocity.z = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.z * p / dt, Listener.accVelocity.z, a);
-	
+	if (dt > EPS_S)
+	{
+		const float a = soundSmoothingParams::getTimeDeltaSmoothing();
+		const int p = soundSmoothingParams::power;
+		Listener.accVelocity.x = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.x * p / dt, Listener.accVelocity.x, a);
+		Listener.accVelocity.y = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.y * p / dt, Listener.accVelocity.y, a);
+		Listener.accVelocity.z = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.z * p / dt, Listener.accVelocity.z, a);
+		if (!_valid(Listener.accVelocity))
+			Listener.accVelocity.set(0.f, 0.f, 0.f);
+	}
+
 	Listener.prevVelocity.set(Listener.accVelocity);
 
 	// Msg("listener sound update delta %.3f, velocity %.3f, %.3f, %.3f, power %.1f, alpha %.3f", dt, Listener.prevVelocity.x, Listener.prevVelocity.y, Listener.prevVelocity.z, soundSmoothingParams::power, soundSmoothingParams::alpha);
