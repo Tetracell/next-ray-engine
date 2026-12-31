@@ -58,7 +58,10 @@ CDialogHolder* CurrentDialogHolder();
 void CUIDialogWnd::ShowDialog(bool bDoHideIndicators)
 {
 	if (!IsShown())
-		CurrentDialogHolder()->StartDialog(this, bDoHideIndicators);
+	{
+		if (CDialogHolder* holder = CurrentDialogHolder())
+			holder->StartDialog(this, bDoHideIndicators);
+	}
 }
 
 void CUIDialogWnd::HideDialog()

@@ -64,6 +64,7 @@ class CMainMenu :
 		flRestoreCursor = (1 << 5),
 		flGameSaveScreenshot= (1 << 6),
 		flNeedVidRestart = (1 << 7),
+		flNeedReloadUI = (1 << 8),
 	};
 
 	Flags16 m_Flags;
@@ -193,6 +194,7 @@ public:
 	void Show_CTMS_Dialog();
 	void Hide_CTMS_Dialog();
 	void SetNeedVidRestart();
+	void SetNeedReloadUI();
 	virtual void OnDeviceReset();
 	LPCSTR GetGSVer();
 
