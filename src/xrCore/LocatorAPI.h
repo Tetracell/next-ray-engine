@@ -67,7 +67,8 @@ private:
 	DEFINE_VECTOR(_finddata_t, FFVec, FFIt);
 	FFVec rec_files;
 
-	int m_iLockRescan;
+	xr_atomic_s32 m_iLockRescan;
+	xrCriticalSection m_rescan_lock;
 	void check_pathes();
 
 	files_set m_files;
