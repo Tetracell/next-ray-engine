@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include "../xrRender/r__dsgraph_manager.h"
 #include "../xrRender/r__sector.h"
 #include "../xrRender/r__occlusion.h"
@@ -332,7 +334,7 @@ public:
 	virtual void level_Load(IReader*);
 	virtual void level_Unload();
 
-	ID3DBaseTexture* texture_load(LPCSTR fname, u32& msize, bool bStaging = false);
+	ID3DBaseTexture* texture_load(LPCSTR fname, u32& msize, bool bStaging = false, std::atomic<u64>* header_size = nullptr);
 	virtual HRESULT shader_compile(
 		LPCSTR name,
 		DWORD const* pSrcData,

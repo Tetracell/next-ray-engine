@@ -227,19 +227,41 @@ end
 	end)
 ]] 
 
-AddScriptCallback("on_mouse_wheel")
-_G.COnMouseWheel = function(dir)
-	local d = dir > 0 and 1 or 0
-	local flags = { ret_value = true }
-	SendScriptCallback("on_mouse_wheel", d, flags)
-	return flags.ret_value
+local function has_cb(name)
+	return not (axr_main and axr_main.has_subscribers) or axr_main.has_subscribers(name)
 end
 
+local mouse_wheel_flags, mouse_wheel_busy = { ret_value = true }, false
+AddScriptCallback("on_mouse_wheel")
+_G.COnMouseWheel = function(dir)
+	if not has_cb("on_mouse_wheel") then return true end
+	local d = dir > 0 and 1 or 0
+	if mouse_wheel_busy then
+		local flags = { ret_value = true }
+		SendScriptCallback("on_mouse_wheel", d, flags)
+		return flags.ret_value
+	end
+	mouse_wheel_busy = true
+	mouse_wheel_flags.ret_value = true
+	SendScriptCallback("on_mouse_wheel", d, mouse_wheel_flags)
+	mouse_wheel_busy = false
+	return mouse_wheel_flags.ret_value
+end
+
+local mouse_move_flags, mouse_move_busy = { ret_value = false }, false
 AddScriptCallback("on_before_mouse_move")
 level_input.on_mouse_move = function(x, y, disabled)
-	local flags = { ret_value = false }
-	SendScriptCallback("on_before_mouse_move", x, y, disabled, flags)
-	return flags.ret_value
+	if not has_cb("on_before_mouse_move") then return false end
+	if mouse_move_busy then
+		local flags = { ret_value = false }
+		SendScriptCallback("on_before_mouse_move", x, y, disabled, flags)
+		return flags.ret_value
+	end
+	mouse_move_busy = true
+	mouse_move_flags.ret_value = false
+	SendScriptCallback("on_before_mouse_move", x, y, disabled, mouse_move_flags)
+	mouse_move_busy = false
+	return mouse_move_flags.ret_value
 end
 
 -- Slot change callback
@@ -250,19 +272,37 @@ _G.CActor_OnChangedSlot = function(new_slot, new_obj, prev_slot, prev_obj)
 end
 
 -- Outfit artefact count get callback
+local artefact_count_flags, artefact_count_busy = { ret_value = 0 }, false
 AddScriptCallback("on_artefact_count_get")
 _G.CCustomOutfit_get_artefact_count = function(artefact_count)
-	local flags = { ret_value = artefact_count }
-	SendScriptCallback("on_artefact_count_get", artefact_count, flags)
-	return flags.ret_value
+	if not has_cb("on_artefact_count_get") then return artefact_count end
+	if artefact_count_busy then
+		local flags = { ret_value = artefact_count }
+		SendScriptCallback("on_artefact_count_get", artefact_count, flags)
+		return flags.ret_value
+	end
+	artefact_count_busy = true
+	artefact_count_flags.ret_value = artefact_count
+	SendScriptCallback("on_artefact_count_get", artefact_count, artefact_count_flags)
+	artefact_count_busy = false
+	return artefact_count_flags.ret_value
 end
 
 -- Artefact belt size get callback
+local belt_size_flags, belt_size_busy = { ret_value = 0 }, false
 AddScriptCallback("on_belt_size_get")
 actor_menu_inventory.CInventory_BeltWidth = function(artefact_count)
-	local flags = { ret_value = artefact_count }
-	SendScriptCallback("on_belt_size_get", artefact_count, flags)
-	return flags.ret_value
+	if not has_cb("on_belt_size_get") then return artefact_count end
+	if belt_size_busy then
+		local flags = { ret_value = artefact_count }
+		SendScriptCallback("on_belt_size_get", artefact_count, flags)
+		return flags.ret_value
+	end
+	belt_size_busy = true
+	belt_size_flags.ret_value = artefact_count
+	SendScriptCallback("on_belt_size_get", artefact_count, belt_size_flags)
+	belt_size_busy = false
+	return belt_size_flags.ret_value
 end
 
 -- On before hit after calculations callback
@@ -282,11 +322,20 @@ end
 -- The result is memoized per monster per frame, so this relay fires at most once per monster per
 -- frame even where a state manager and an attack tree both consult it; it still crosses into Lua
 -- once per combat-active monster per frame with zero subscribers.
+local monster_combat_flags, monster_combat_busy = { substate = -1 }, false
 AddScriptCallback("monster_on_combat_action")
 _G.CMonsterCombatAction = function(monster, enemy, dist, enemy_strength, can_jump)
-	local flags = { substate = -1 }
-	SendScriptCallback("monster_on_combat_action", monster, enemy, dist, enemy_strength, can_jump, flags)
-	return tonumber(flags.substate) or -1
+	if not has_cb("monster_on_combat_action") then return -1 end
+	if monster_combat_busy then
+		local flags = { substate = -1 }
+		SendScriptCallback("monster_on_combat_action", monster, enemy, dist, enemy_strength, can_jump, flags)
+		return tonumber(flags.substate) or -1
+	end
+	monster_combat_busy = true
+	monster_combat_flags.substate = -1
+	SendScriptCallback("monster_on_combat_action", monster, enemy, dist, enemy_strength, can_jump, monster_combat_flags)
+	monster_combat_busy = false
+	return tonumber(monster_combat_flags.substate) or -1
 end
 
 -- Monster run-attack end: fired at the charge animation's end, and also when the charge fails to build
@@ -446,9 +495,9 @@ end
 
 AddScriptCallback("npc_on_before_look_at_actor")
 _G.CNPCBeforeLookAtActor = function(npc, distance)
-	local flags = {ret_value = true}
+	if not has_cb("npc_on_before_look_at_actor") then return true end
 	SendScriptCallback("npc_on_before_look_at_actor", npc, distance)
-	return flags.ret_value
+	return true
 end
 
 -- NPC critically wounded callback, fires once on first critical wound transition

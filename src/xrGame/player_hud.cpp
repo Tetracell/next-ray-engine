@@ -3501,7 +3501,8 @@ void player_hud::OnMovementChanged(ACTOR_DEFS::EMoveCommand cmd)
 bool nearwall_callback(int target, float ofs, const Fvector& dir, Fmatrix& mat)
 {
 	::luabind::functor<void> on_nearwall;
-	if (!ai().script_engine().functor("_G.CActorHudOnNearWall", on_nearwall))
+	if (!ai().script_engine().is_callback_active(CScriptEngine::eCBGate_ActorHudOnNearWall)
+		|| !ai().script_engine().functor("_G.CActorHudOnNearWall", on_nearwall))
 	{
 		return false;
 	}

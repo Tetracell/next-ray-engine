@@ -561,12 +561,25 @@ void CRender::render_lights(light_Package& LP)
 		{
 			// if (has_spot_shadowed)
 			static xr_vector<light*> L_spot_s;
+#ifdef USE_DX11
+			bool atlas_cleared = false;
+			const auto clear_atlas = [&]()
+			{
+				if (!atlas_cleared)
+				{
+					Target->phase_smap_spot_clear();
+					atlas_cleared = true;
+				}
+			};
+#endif
 			{
 #if defined(USE_DX10) || defined(USE_DX11)
 				PIX_EVENT(GENERATE_SHMAPS);
 #endif
 				// generate spot shadowmap
+#ifndef USE_DX11
 				Target->phase_smap_spot_clear();
+#endif
 				xr_vector<light*>& source = LP.v_shadowed;
 				light* L = source.back();
 				u16			sid = L->vis.smap_ID;
@@ -666,6 +679,7 @@ void CRender::render_lights(light_Package& LP)
 							L->X.S.transluent = FALSE;
 							continue;
 						}
+						clear_atlas();
 #endif
 						Target->phase_smap_spot(L);
 						RCache.set_xform_world(Fidentity);
@@ -709,6 +723,9 @@ void CRender::render_lights(light_Package& LP)
 				for (light* L : L_spot_s)
 				{
 #ifdef USE_DX11
+					// A volumetric light can reach accumulation with no caster draws.
+					if (!L->m_smap_keep_srv)
+						clear_atlas();
 					Target->smap_keep_bind(L);
 #endif
 					Target->accum_spot(L);

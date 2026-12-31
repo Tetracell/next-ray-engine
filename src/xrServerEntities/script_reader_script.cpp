@@ -35,6 +35,21 @@ void r_fvector3(IReader* self, Fvector* arg0)
 	self->r_fvector3(*arg0);
 }
 
+static luabind::internal_string r_read_all(IReader* self)
+{
+	luabind::internal_string result;
+	if (!self)
+		return result;
+	const int remaining = self->elapsed();
+	if (remaining > 0)
+	{
+		result.resize(static_cast<size_t>(remaining));
+		std::memcpy(result.data(), self->pointer(), static_cast<size_t>(remaining));
+		self->advance(remaining);
+	}
+	return result;
+}
+
 static luabind::internal_string r_file_as_string(const char* path)
 {
 	auto fileIter = FS.exist(path);
@@ -110,7 +125,8 @@ void CScriptReader::script_register(lua_State* L)
 		.def("r_stringZ", &r_stringZ)
 		.def("r_elapsed", &IReader::elapsed)
 		.def("r_advance", &IReader::advance)
-		.def("r_eof", &r_eof),
+		.def("r_eof", &r_eof)
+		.def("r_read_all", &r_read_all),
 
 		def("r_file_as_string", &r_file_as_string)
 		//def("w_file_from_string", &w_file_from_string)

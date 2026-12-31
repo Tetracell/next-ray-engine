@@ -240,7 +240,7 @@ void CRender::Render()
 			GMBase.r_dsgraph_bus_keep_xforms();
 		{ PIX_EVENT(DYNAMIC_OBJECTS); GMBase.r_dsgraph_render_dynamic(0, !GMBase.bus_mask_runs()); }
 
-        if (RImplementation.o.ssfx_ice)
+        if (RImplementation.o.ssfx_ice && !GMBase.RGraph.mapWater.empty())
         {
             HW.pContext->CopyResource(RImplementation.Target->rt_ssfx_temp->pSurface, RImplementation.Target->rt_Color->pSurface);
             HW.pContext->CopyResource(RImplementation.Target->rt_ssfx_accum->pSurface, RImplementation.Target->rt_Position->pSurface);

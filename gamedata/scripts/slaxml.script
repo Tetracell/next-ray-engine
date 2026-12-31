@@ -113,14 +113,19 @@ function SLAXML()
 				n = n + 2
 			end
 		else
-			local bytes, nb = {}, 0
-			local char = string.char
-			while not s:r_eof() do
-				nb = nb + 1
-				bytes[nb] = char(s:r_u8())
+			local lua_s
+			if s.r_read_all then
+				lua_s = s:r_read_all()
+				getFS():r_close(s)
+			else
+				local bytes, nb = {}, 0
+				local char = string.char
+				while not s:r_eof() do
+					nb = nb + 1
+					bytes[nb] = char(s:r_u8())
+				end
+				lua_s = table.concat(bytes)
 			end
-			local lua_s = table.concat(bytes)
-			-- getFS():r_close(s)
 			for line in lua_s:gmatch('[^\r\n]+') do
 				parts[n + 1] = parse_include_line(line)
 				parts[n + 2] = "\n"

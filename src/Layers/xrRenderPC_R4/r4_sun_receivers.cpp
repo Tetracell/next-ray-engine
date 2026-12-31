@@ -271,14 +271,14 @@ void frame_begin(bool usable)
 
 void dispatch(const Fmatrix* cascade_xforms, u32 count)
 {
-	if (!wanted() || !create())
+	if (!wanted() || !count)
 		return;
 	ID3DShaderResourceView* depth = nullptr;
 	Fmatrix view_proj;
 	u32 width, height;
 	if (!hiz::depth_copy(depth, view_proj, width, height))
 		return; // no copy this frame
-	if (s_write - s_read >= kSlots)
+	if (s_write - s_read >= kSlots || !create())
 		return;
 	count = _min(count, kCascades);
 

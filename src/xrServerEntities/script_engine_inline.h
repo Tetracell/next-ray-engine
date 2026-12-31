@@ -47,9 +47,15 @@ IC void CScriptEngine::parse_script_namespace(LPCSTR function_to_call, LPSTR nam
 #ifdef USE_LUA_FUNCTOR_CACHE
 extern BOOL lua_use_functor_cache;
 extern BOOL g_bootComplete;
-IC void CScriptEngine::invalidate_functor_cache()
+IC void CScriptEngine::clear_functor_cache()
 {
 	m_functor_cache.clear();
+	m_functor_name_storage.clear();
+}
+
+IC void CScriptEngine::invalidate_functor_cache()
+{
+	clear_functor_cache();
 	m_cache_valid = false;
 }
 #endif // USE_LUA_FUNCTOR_CACHE
@@ -57,26 +63,24 @@ IC void CScriptEngine::invalidate_functor_cache()
 template <typename _result_type>
 IC bool CScriptEngine::functor(LPCSTR function_to_call, ::luabind::functor<_result_type>& lua_function)
 {
-	
+	if (!function_to_call || !function_to_call[0])
+		return (false);
+
 #ifdef USE_LUA_FUNCTOR_CACHE
-	// Check if cache is valid
-	if (!m_cache_valid)
-	{
-		invalidate_functor_cache();
-	}
-	else if (lua_use_functor_cache && g_bootComplete)
+	const std::string_view name_sv(function_to_call);
+	const size_t type_hash = typeid(_result_type).hash_code();
+	const bool cache_active = m_cache_valid && lua_use_functor_cache && g_bootComplete;
+	if (cache_active)
 	{
 		// PROF_EVENT("CScriptEngine::functor cached");
-
-		// Create cache key
-		FunctorCacheKey key{ function_to_call, typeid(_result_type).hash_code() };
-
-		// Try to find in cache
-		auto it = m_functor_cache.find(key);
+		const FunctorCacheKey lookup_key{ name_sv, type_hash };
+		auto it = m_functor_cache.find(lookup_key);
 		if (it != m_functor_cache.end())
 		{
-			lua_function = ::luabind::object_cast<::luabind::functor<_result_type>>(it->second);
-			return true;
+			if (!it->second.found)
+				return (false);
+			lua_function = ::luabind::object_cast<::luabind::functor<_result_type>>(it->second.object);
+			return (true);
 		}
 	}
 #endif
@@ -86,16 +90,36 @@ IC bool CScriptEngine::functor(LPCSTR function_to_call, ::luabind::functor<_resu
 	// Not in cache or invalid, create new entry
 	::luabind::object object;
 	if (!function_object(function_to_call, object))
+	{
+#ifdef USE_LUA_FUNCTOR_CACHE
+		// Post-boot negative caching for missing _G.C* engine hooks (cleared on script reload / state reinit)
+		if (cache_active && m_cache_valid && name_sv.size() >= 4 && name_sv.compare(0, 4, "_G.C") == 0)
+		{
+			const FunctorCacheKey lookup_key{ name_sv, type_hash };
+			if (m_functor_cache.find(lookup_key) == m_functor_cache.end())
+			{
+				const xr_string& kept = m_functor_name_storage.emplace_back(name_sv.data(), name_sv.size());
+				const FunctorCacheKey stored_key{ std::string_view(kept.data(), kept.size()), type_hash };
+				m_functor_cache.emplace(stored_key, FunctorCacheEntry{ ::luabind::object(), false });
+			}
+		}
+#endif
 		return (false);
+	}
 
 	lua_function = ::luabind::object_cast<::luabind::functor<_result_type>>(object);
 
 #ifdef USE_LUA_FUNCTOR_CACHE
-	// Store in cache
-	if (lua_use_functor_cache && m_cache_valid && g_bootComplete)
+	// Store in cache (re-check m_cache_valid: function_object may have loaded a script and cleared the cache)
+	if (cache_active && m_cache_valid)
 	{
-		FunctorCacheKey key{ function_to_call, typeid(_result_type).hash_code() };
-		m_functor_cache.insert({ key, object });
+		const FunctorCacheKey lookup_key{ name_sv, type_hash };
+		if (m_functor_cache.find(lookup_key) == m_functor_cache.end())
+		{
+			const xr_string& kept = m_functor_name_storage.emplace_back(name_sv.data(), name_sv.size());
+			const FunctorCacheKey stored_key{ std::string_view(kept.data(), kept.size()), type_hash };
+			m_functor_cache.emplace(stored_key, FunctorCacheEntry{ object, true });
+		}
 	}
 #endif
 

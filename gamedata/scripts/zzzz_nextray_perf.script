@@ -48,9 +48,30 @@ local KNOWN = {
 ---------------------------------------------------------------------------------------------------------------------
 -- 1. Dynamic Anomalies: one dispatcher for the anomalies' timed update closures
 
-local da_sched = {} -- update key -> { binder = anomaly binder, func = the mod's closure }
+local da_list = {} -- packed array 1..da_count of { key, binder, func, due }
+local da_idx = {} -- update key -> index in da_list
 local da_count = 0
+local da_min_due = math.huge
+local da_gen = 0 -- bumped on insert/remove so re-entrant changes inside e.func() trigger a fresh scan
 local da_known = nil -- the closures are the known code: checked on the first one
+local math_huge = math.huge
+
+local function da_remove_at(i)
+	local last = da_count
+	local entry = da_list[i]
+	da_idx[entry.key] = nil
+	if i ~= last then
+		local moved = da_list[last]
+		da_list[i] = moved
+		da_idx[moved.key] = i
+	end
+	da_list[last] = nil
+	da_count = last - 1
+	da_gen = da_gen + 1
+	if da_count == 0 then
+		da_min_due = math_huge
+	end
+end
 
 local function da_patch()
 	if not (drx_da_main and type(drx_da_main.callbacks) == "table") then return false end
@@ -71,8 +92,22 @@ local function da_patch()
 		end
 		if da_known and cb and cb.callback == "actor_on_update" and type(cb.func) == "function" and type(self.on_update_time) == "number" then
 			UnregisterScriptCallback("actor_on_update", cb.func)
-			if not da_sched[key] then da_count = da_count + 1 end
-			da_sched[key] = { binder = self, func = cb.func, due = self.on_update_time }
+			local due = self.on_update_time
+			local idx = da_idx[key]
+			if idx then
+				local e = da_list[idx]
+				e.binder = self
+				e.func = cb.func
+				e.due = due
+			else
+				da_count = da_count + 1
+				da_list[da_count] = { key = key, binder = self, func = cb.func, due = due }
+				da_idx[key] = da_count
+				da_gen = da_gen + 1
+			end
+			if due < da_min_due then
+				da_min_due = due
+			end
 		end
 		return result
 	end
@@ -80,9 +115,9 @@ local function da_patch()
 	local destroy = abf.net_destroy
 	abf.net_destroy = function(self)
 		local key = self.update_key
-		if key and da_sched[key] then
-			da_sched[key] = nil
-			da_count = da_count - 1
+		local idx = key and da_idx[key]
+		if idx then
+			da_remove_at(idx)
 		end
 		return destroy(self)
 	end
@@ -90,21 +125,41 @@ local function da_patch()
 end
 
 local function da_update()
+	if da_count == 0 then return end
 	local tg = time_global()
+	if tg < da_min_due then return end
 	local callbacks = drx_da_main.callbacks
-	for key, e in pairs(da_sched) do
-		if tg >= e.due then
-			local cb = callbacks[key]
+	local min_due = math_huge
+	local i = 1
+	while i <= da_count do
+		local e = da_list[i]
+		local due = e.due
+		if tg >= due then
+			local cb = callbacks[e.key]
 			if not cb or cb.func ~= e.func then
 				-- The mod removed or registered the closure again: from now on it is the mod's own registration
-				da_sched[key] = nil
-				da_count = da_count - 1
+				da_remove_at(i)
+				due = nil
 			else
+				local gen = da_gen
 				e.func()
-				e.due = e.binder.on_update_time or tg
+				if gen ~= da_gen then
+					-- Re-entrant net_spawn/net_destroy mutated da_list; re-scan cleanly next frame
+					da_min_due = 0
+					return
+				end
+				due = e.binder.on_update_time or tg
+				e.due = due
+				i = i + 1
 			end
+		else
+			i = i + 1
+		end
+		if due and due < min_due then
+			min_due = due
 		end
 	end
+	da_min_due = min_due
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -150,6 +205,40 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- 3. Guards Spawner: on_enemy_eval's lookups only for the member that is one of the two characters
 
+local guard_smarts_by_id = {} -- npc_id -> smart_name (string) or array of smart_names
+local guards_dirty = true
+local guards_next_refresh = 0
+
+local function mark_guards_dirty()
+	guards_dirty = true
+end
+
+local function smarts_contains(entry, smart_name)
+	if entry == smart_name then return true end
+	if type(entry) == "table" then
+		for i = 1, #entry do
+			if entry[i] == smart_name then return true end
+		end
+	end
+	return false
+end
+
+local function add_guard_smart(npc_id, smart_name)
+	local existing = guard_smarts_by_id[npc_id]
+	if existing == nil then
+		guard_smarts_by_id[npc_id] = smart_name
+	elseif existing == smart_name then
+		return
+	elseif type(existing) == "string" then
+		guard_smarts_by_id[npc_id] = { existing, smart_name }
+	else
+		for i = 1, #existing do
+			if existing[i] == smart_name then return end
+		end
+		existing[#existing + 1] = smart_name
+	end
+end
+
 local function guards_patch()
 	local m = guards_spawner
 	if not (m and type(m.on_enemy_eval) == "function" and debug and debug.getupvalue) then return false end
@@ -166,56 +255,82 @@ local function guards_patch()
 	end
 	if type(guards_t) ~= "table" then return false end
 
-	local original = m.on_enemy_eval
-	local function on_enemy_eval(obj, enemy, flags)
-		local obj_id, enemy_id = obj:id(), enemy:id()
-		for smart_name, t in pairs(m.guarded_smarts) do
-			for i = 1, #t do
-				local squad = alife_object(t[i])
-				if squad and squad.commander_id then
-					for se_npc in squad:squad_members() do
-						local id = se_npc.id
-						-- Another member's checks compared its id with both and changed nothing
-						if id == obj_id or id == enemy_id then
-							local npc = level.object_by_id(id)
-							local smarts_faction = guards_t[smart_name] and guards_t[smart_name].smart_faction
-							if npc and smarts_faction then
-								local is_enemy
-								if id == obj_id then
-									is_enemy = game_relations.is_factions_enemies(smarts_faction, character_community(enemy))
-								else
-									is_enemy = game_relations.is_factions_enemies(smarts_faction, character_community(obj))
-								end
-								if is_enemy ~= nil and is_enemy == false then
-									flags.override = true
-									flags.result = false
-								end
-								-- guard vs guard: the other one among this smart's guards
-								local other = id == obj_id and enemy_id or obj_id
-								local t2 = m.guarded_smarts[smart_name]
-								for ii = 1, #t2 do
-									local squad_2 = alife_object(t2[ii])
-									if squad_2 and squad_2.commander_id then
-										for se_npc_2 in squad_2:squad_members() do
-											local id_2 = se_npc_2.id
-											if (id_2 == other or (id == obj_id and id == enemy_id and id_2 == id))
-												and level.object_by_id(id_2) then
-												flags.override = true
-												flags.result = false
-											end
-										end
-									end
-								end
+	local function rebuild_index(now)
+		local idx = {}
+		guard_smarts_by_id = idx
+		local guarded = m.guarded_smarts
+		if type(guarded) == "table" then
+			for smart_name, t in pairs(guarded) do
+				if type(t) == "table" then
+					for i = 1, #t do
+						local squad = alife_object(t[i])
+						if squad and squad.commander_id then
+							for se_npc in squad:squad_members() do
+								add_guard_smart(se_npc.id, smart_name)
 							end
 						end
 					end
 				end
 			end
 		end
+		guards_dirty = false
+		-- Periodic safety refresh in case a mod mutates m.guarded_smarts directly without a callback
+		guards_next_refresh = now + 1000
 	end
+
+	local function eval_smart(member_id, smart_name, other_obj, other_smarts, flags)
+		local smart_cfg = guards_t[smart_name]
+		local smarts_faction = smart_cfg and smart_cfg.smart_faction
+		if not smarts_faction then return end
+		if not level.object_by_id(member_id) then return end
+		local is_enemy = game_relations.is_factions_enemies(smarts_faction, character_community(other_obj))
+		if is_enemy ~= nil and is_enemy == false then
+			flags.override = true
+			flags.result = false
+		end
+		if other_smarts and smarts_contains(other_smarts, smart_name) and level.object_by_id(other_obj:id()) then
+			flags.override = true
+			flags.result = false
+		end
+	end
+
+	local function eval_entry(member_id, entry, other_obj, other_smarts, flags)
+		if type(entry) == "string" then
+			eval_smart(member_id, entry, other_obj, other_smarts, flags)
+		else
+			for i = 1, #entry do
+				eval_smart(member_id, entry[i], other_obj, other_smarts, flags)
+			end
+		end
+	end
+
+	local original = m.on_enemy_eval
+	local function on_enemy_eval(obj, enemy, flags)
+		local now = time_global()
+		if guards_dirty or now >= guards_next_refresh then
+			rebuild_index(now)
+		end
+		local obj_id, enemy_id = obj:id(), enemy:id()
+		local obj_smarts = guard_smarts_by_id[obj_id]
+		local enemy_smarts = guard_smarts_by_id[enemy_id]
+		if not obj_smarts and not enemy_smarts then return end
+		if obj_smarts then
+			eval_entry(obj_id, obj_smarts, enemy, enemy_smarts, flags)
+		end
+		if enemy_smarts and enemy_id ~= obj_id then
+			eval_entry(enemy_id, enemy_smarts, obj, obj_smarts, flags)
+		end
+	end
+	guards_dirty = true
 	m.on_enemy_eval = on_enemy_eval
 	UnregisterScriptCallback("on_enemy_eval", original)
 	RegisterScriptCallback("on_enemy_eval", on_enemy_eval)
+	RegisterScriptCallback("server_entity_on_register", mark_guards_dirty)
+	RegisterScriptCallback("server_entity_on_unregister", mark_guards_dirty)
+	RegisterScriptCallback("squad_on_npc_creation", mark_guards_dirty)
+	RegisterScriptCallback("squad_on_npc_death", mark_guards_dirty)
+	RegisterScriptCallback("npc_on_death_callback", mark_guards_dirty)
+	RegisterScriptCallback("actor_on_first_update", mark_guards_dirty)
 	return true
 end
 

@@ -281,8 +281,24 @@ namespace dds_skip
 		return size_t(row_pitch) * h;
 	}
 
-	// skip: mip levels to drop, at most as many as leave one level. Returns the texture and the levels skipped
-	ID3DBaseTexture* load(const void* data, size_t length, int skip, bool staging, u32& mips_out, int& skipped)
+	void publish_size(std::atomic<u64>* size, u32 width, u32 height)
+	{
+		if (size && width && height)
+			size->store((u64(width) << 32) | height, std::memory_order_relaxed);
+	}
+
+	int usable_skip(int skip, u32 width, u32 height, u32 mips, bool bc)
+	{
+		skip = clampr(skip, 0, int(mips) - 1);
+		// Keep at least one level and align the top level of a block-compressed texture.
+		while (skip > 0 && bc && (((width >> skip) & 3) || ((height >> skip) & 3)))
+			--skip;
+		return skip;
+	}
+
+	// skip: mip levels to drop. normal_skip is the LOD without the streaming size limit.
+	ID3DBaseTexture* load(const void* data, size_t length, int skip, bool staging, u32& mips_out, int& skipped,
+		int normal_skip, std::atomic<u64>* header_size)
 	{
 		const u8* bytes = static_cast<const u8*>(data);
 		if (skip <= 0 || length < 4 + sizeof(Header) || *reinterpret_cast<const u32*>(bytes) != kMagic)
@@ -335,10 +351,7 @@ namespace dds_skip
 		if (length - offset != chain * layers)
 			return nullptr;
 
-		// Keep at least one level, and block-compressed top levels a multiple of 4 as D3D requires
-		skip = _min(skip, int(mips) - 1);
-		while (skip > 0 && bc && (((width >> skip) & 3) || ((height >> skip) & 3)))
-			--skip;
+		skip = usable_skip(skip, width, height, mips, bc);
 		if (skip <= 0)
 			return nullptr;
 
@@ -384,6 +397,8 @@ namespace dds_skip
 		if (FAILED(HW.pDevice->CreateTexture2D(&desc, init.data(), &texture)))
 			return nullptr;
 
+		const int lod = usable_skip(normal_skip, width, height, mips, bc);
+		publish_size(header_size, _max(width >> lod, 1u), _max(height >> lod, 1u));
 		mips_out = new_mips;
 		skipped = skip;
 		return texture;
@@ -559,7 +574,11 @@ thread_local int g_texture_load_skip = 0;
 thread_local int g_texture_load_max_dim = 0;
 thread_local int g_texture_load_lod_normal = 0;
 
-ID3DBaseTexture* CRender::texture_load(LPCSTR fRName, u32& ret_msize, bool bStaging)
+ID3DBaseTexture* CRender::texture_load(LPCSTR fRName, u32& ret_msize, bool bStaging
+#ifdef USE_DX11
+	, std::atomic<u64>* header_size
+#endif
+)
 {
 	g_texture_load_skip = 0;
 	g_texture_load_lod_normal = 0;
@@ -683,9 +702,11 @@ _DDS:
 			{
 				strlwr(fn);
 				int skipped = 0;
-				if (ID3DBaseTexture* T = dds_skip::load(S->pointer(), S->length(), get_texture_load_lod(fn), bStaging, mip_cnt, skipped))
+				const int lod = get_texture_load_lod(fn);
+				if (ID3DBaseTexture* T = dds_skip::load(S->pointer(), S->length(), lod, bStaging, mip_cnt, skipped, lod, header_size))
 				{
 					g_texture_load_skip = skipped;
+					g_texture_load_lod_normal = skipped; // Cubemaps use their normal LOD.
 					FS.r_close(S);
 					ret_msize = calc_texture_size(skipped, mip_cnt, img_size);
 					return T;
@@ -715,6 +736,8 @@ _DDS:
 			LoadInfo.pSrcInfo = &IMG;
 
 #ifdef USE_DX11
+			if (IMG.ResourceDimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D)
+				dds_skip::publish_size(header_size, IMG.Width, IMG.Height);
 			u32* swapped = dds_swap_red_blue(S->pointer(), S->length());
 			R_CHK(D3DX11CreateTextureFromMemory(
 				HW.pDevice,
@@ -778,7 +801,8 @@ _DDS:
 			}
 			{
 				int skipped = 0;
-				if (ID3DBaseTexture* T = dds_skip::load(S->pointer(), S->length(), img_loaded_lod, bStaging, mip_cnt, skipped))
+				if (ID3DBaseTexture* T = dds_skip::load(S->pointer(), S->length(), img_loaded_lod, bStaging, mip_cnt, skipped,
+					g_texture_load_lod_normal, header_size))
 				{
 					g_texture_load_skip = skipped;
 					FS.r_close(S);
@@ -825,6 +849,8 @@ _DDS:
 
          HRESULT textureLoadResult;
 #ifdef USE_DX11
+			if (IMG.ResourceDimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D)
+				dds_skip::publish_size(header_size, IMG.Width, IMG.Height);
 			u32* swapped = dds_swap_red_blue(S->pointer(), S->length());
             textureLoadResult = D3DX11CreateTextureFromMemory
 								(

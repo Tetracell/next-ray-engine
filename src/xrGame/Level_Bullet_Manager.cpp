@@ -962,7 +962,8 @@ static bool try_update_bullet(SBullet& bullet, Fvector const& gravity, float con
 
 	// demonized: bullet on update callback
 	::luabind::functor<void> funct;
-	if (ai().script_engine().functor("_G.CBulletOnUpdate", funct)) {
+	if (ai().script_engine().is_callback_active(CScriptEngine::eCBGate_BulletOnUpdate)
+		&& ai().script_engine().functor("_G.CBulletOnUpdate", funct)) {
 		::luabind::object table = ::luabind::newtable(ai().script_engine().lua());
 		populateBulletTable(
 			table,

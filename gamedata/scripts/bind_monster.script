@@ -8,10 +8,22 @@ end
 
 local last_update = 0 -- combat
 local snd_polter_death = {}
+local tip_strings = {}
+
+local function get_tip(key)
+	local s = tip_strings[key]
+	if not s then
+		s = game.translate_string(key)
+		tip_strings[key] = s
+	end
+	return s
+end
 ------------------------------------------------------------------------------------
 class "generic_object_binder" (object_binder)
 function generic_object_binder:__init(obj) super(obj)
 	self.loaded = false
+	self.looted = nil
+	self.last_tip_state = nil
 end
 
 function generic_object_binder:reinit()
@@ -19,6 +31,8 @@ function generic_object_binder:reinit()
 	object_binder.reinit(self)
 
 	self.st = {}
+	self.looted = nil
+	self.last_tip_state = nil
 	db.storage[self.object:id()] = self.st
 
 	if (self.object:alive()) then
@@ -56,30 +70,42 @@ function generic_object_binder:update(delta)
 	
 	-- Faustle
 	if not (self.object:alive()) then
-		local looted = se_load_var(self.object:id(),self.object:name(),"looted")
-		if (not looted) then
+		if not self.looted then
+			self.looted = se_load_var(self.object:id(),self.object:name(),"looted") and true or false
+		end
+		if (not self.looted) then
+			local tip_state
 			if (item_knife.is_equipped()) then
 				if (item_knife.get_condition() < 0.15) then
-					self.object:set_callback(callback.use_object, nil)
-					self.object:set_tip_text(game.translate_string("st_body_knife_bad"))
-					return
-				end
-
-				if (not item_knife.can_loot(self.object:section())) then
-					self.object:set_callback(callback.use_object, nil)
-					self.object:set_tip_text(game.translate_string("st_body_knife_weak"))
+					tip_state = "knife_bad"
+				elseif (not item_knife.can_loot(self.object:section())) then
+					tip_state = "knife_weak"
 				else
-					self.object:set_callback(callback.use_object, self.use_callback, self)
-					self.object:set_tip_text(game.translate_string("st_body_loot"))
+					tip_state = "loot"
 				end
 			else
-				self.object:set_callback(callback.use_object, nil)
-				self.object:set_tip_text(game.translate_string("st_body_knife_needed"))
-				return
+				tip_state = "knife_needed"
 			end
-		else
+			if tip_state ~= self.last_tip_state then
+				if tip_state == "loot" then
+					self.object:set_callback(callback.use_object, self.use_callback, self)
+					self.object:set_tip_text(get_tip("st_body_loot"))
+				elseif tip_state == "knife_bad" then
+					self.object:set_callback(callback.use_object, nil)
+					self.object:set_tip_text(get_tip("st_body_knife_bad"))
+				elseif tip_state == "knife_weak" then
+					self.object:set_callback(callback.use_object, nil)
+					self.object:set_tip_text(get_tip("st_body_knife_weak"))
+				else
+					self.object:set_callback(callback.use_object, nil)
+					self.object:set_tip_text(get_tip("st_body_knife_needed"))
+				end
+				self.last_tip_state = tip_state
+			end
+		elseif self.last_tip_state ~= "looted" then
 			self.object:set_callback(callback.use_object, nil)
 			self.object:set_tip_text("")
+			self.last_tip_state = "looted"
 		end
 		return
 	end
@@ -94,8 +120,11 @@ function generic_object_binder:update(delta)
 	
 	local cls = self.object:clsid()
 	if (cls == clsid.tushkano_s or cls == clsid.rat_s) then
-		self.object:set_callback(callback.use_object, self.use_kick, self)
-		self.object:set_tip_text(self.object:set_tip_text(game.translate_string("st_body_kick")))
+		if self.last_tip_state ~= "kick" then
+			self.object:set_callback(callback.use_object, self.use_kick, self)
+			self.object:set_tip_text(get_tip("st_body_kick"))
+			self.last_tip_state = "kick"
+		end
 	end
 
 	if self.st ~= nil and self.st.active_scheme ~= nil then
@@ -192,6 +221,8 @@ end
 function generic_object_binder:death_callback(victim, who)
 	--utils_data.debug_write(strformat("%s:death_callback killer=%s",victim and victim:name(),who and who:name()))
 	local id = self.object:id()
+	self.looted = nil
+	self.last_tip_state = nil
 	xr_combat_ignore.fighting_with_actor_npcs[id] = nil
 	
 	db.delete_enemy(victim)
@@ -507,6 +538,7 @@ end
 -- Modded exe --------------------------------------------------]]
 function on_game_start()
     RegisterScriptCallback("server_entity_on_register",server_entity_on_register)
+    RegisterScriptCallback("on_localization_change",function() tip_strings = {} end)
 end
 
 function server_entity_on_register(se,flag)
