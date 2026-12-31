@@ -77,6 +77,7 @@ void CLevel::remove_objects()
 
 	Objects.SetDestroyInEventOrder(false);
 	delete_data(m_script_attachments);
+	Device.seqPathBuild.clear();
 	BulletManager().Clear();
 	ph_commander().clear();
 	ph_commander_scripts().clear();

@@ -252,5 +252,21 @@ void Fvisual::Copy(dxRender_Visual* pSrc)
 	PCOPY(iCount);
 	PCOPY(dwPrimitives);
 
-	PCOPY(m_fast);
+	// Own copy of the fast-path mesh: both visuals xr_delete their m_fast, so sharing the pointer freed it twice
+	if (pFrom->m_fast)
+	{
+		m_fast = xr_new<IRender_Mesh>();
+		m_fast->rm_geom = pFrom->m_fast->rm_geom;
+		m_fast->p_rm_Vertices = pFrom->m_fast->p_rm_Vertices;
+		if (m_fast->p_rm_Vertices) m_fast->p_rm_Vertices->AddRef();
+		m_fast->vBase = pFrom->m_fast->vBase;
+		m_fast->vCount = pFrom->m_fast->vCount;
+		m_fast->p_rm_Indices = pFrom->m_fast->p_rm_Indices;
+		if (m_fast->p_rm_Indices) m_fast->p_rm_Indices->AddRef();
+		m_fast->iBase = pFrom->m_fast->iBase;
+		m_fast->iCount = pFrom->m_fast->iCount;
+		m_fast->dwPrimitives = pFrom->m_fast->dwPrimitives;
+	}
+	else
+		m_fast = nullptr;
 }

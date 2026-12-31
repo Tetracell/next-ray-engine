@@ -47,6 +47,7 @@ IGame_Level::~IGame_Level()
 	xr_delete(m_pCameras);
 	// Unregister
 	Device.seqParallel.clear_not_free();
+	Device.seqPathBuild.clear();
 	Device.seqRender.Remove(this);
 	Device.seqFrame.Remove(this);
 	CCameraManager::ResetPP();
@@ -73,6 +74,7 @@ void IGame_Level::net_Stop()
 	// Destroy all objects
 	Objects.Unload();
 	IR_Release();
+	Device.seqPathBuild.clear();
 
 	bReady = false;
 }

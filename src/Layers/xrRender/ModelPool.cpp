@@ -99,8 +99,8 @@ dxRender_Visual* CModelPool::Instance_Duplicate(dxRender_Visual* V)
 	N->Copy(V);
 	N->Spawn();
 	{
-		// inc ref counter
-		xrSRWLockGuard g(ModelsLock, true);
+		// inc ref counter: refs++ is not atomic, so take the lock exclusively
+		xrSRWLockGuard g(ModelsLock);
 		auto it = std::lower_bound(Models.begin(), Models.end(), V, std::less<>{});
 		if (it != Models.end() && it->model == V)
 		{

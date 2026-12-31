@@ -81,6 +81,7 @@ public:
 #endif
 
 	float virtual_size;
+	float m_smap_range = 0.f; // far plane for the shadow projection, held steady while a flickering light's range wobbles
 
 #if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
 	float			falloff;			// precalc to make light equal to zero at light range

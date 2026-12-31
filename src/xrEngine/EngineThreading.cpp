@@ -8,6 +8,8 @@
 #include "../../xrCDB/Frustum.h"
 #include "Render.h"
 #include "Irenderable.h"
+
+ENGINE_API float ps_ai_path_budget_ms = 2.5f;
 #include "../../Include/xrRender/Kinematics.h"
 
 BOOL mt_Scheduler = TRUE;
@@ -226,6 +228,31 @@ void XRay::Engine::GameThread()
 		for (u32 pit = 0; pit < Device.seqParallel.size(); pit++)
 			Device.seqParallel[pit]();
 		Device.seqParallel.clear();
+	}
+
+	{
+		PROF_EVENT("seqPathBuild", PROF_CAT(Navigation));
+		if (!Device.Paused() && !Device.seqPathBuild.empty())
+		{
+			// Spread squad-aggro level-path A* bursts across frames (<= 2.5 ms/frame) while
+			// always executing at least one queued build per frame so nothing starves.
+			// ai_path_budget_ms (2.5), 0 = no budget: every queued build runs this frame, as before
+			const u64 budget_ticks = (ps_ai_path_budget_ms > 0.f && Device.dwPrecacheFrame == 0 && CPU::qpc_freq)
+				? static_cast<u64>(double(CPU::qpc_freq) * (double(ps_ai_path_budget_ms) / 1000.0))
+				: 0ull;
+			const u64 start_qpc = budget_ticks ? CPU::QPC() : 0ull;
+
+			u32 processed = 0;
+			while (!Device.seqPathBuild.empty())
+			{
+				if (processed > 0 && budget_ticks && (CPU::QPC() - start_qpc) >= budget_ticks)
+					break;
+				auto cb = Device.seqPathBuild.front();
+				Device.seqPathBuild.pop_front();
+				++processed;
+				cb();
+			}
+		}
 	}
 
 	// Physics contact callbacks in seqFrameMT can enter Lua. Do before GC
