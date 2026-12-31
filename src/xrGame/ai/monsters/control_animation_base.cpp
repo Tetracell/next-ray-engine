@@ -240,8 +240,12 @@ void CControlAnimationBase::select_animation(bool anim_end)
 	}
 
 	// установить анимацию	
+	IKinematicsAnimated* animated = smart_cast<IKinematicsAnimated*>(m_object->Visual());
+	if (!animated)
+		return;
+
 	string128 s1, s2;
-	MotionID cur_anim = smart_cast<IKinematicsAnimated*>(m_object->Visual())->ID_Cycle_Safe(
+	MotionID cur_anim = animated->ID_Cycle_Safe(
 		strconcat(sizeof(s2), s2, *anim_it->target_name, itoa(index, s1, 10)));
 	if (!cur_anim.valid())
 		FATAL(s2);

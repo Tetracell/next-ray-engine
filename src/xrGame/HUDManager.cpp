@@ -538,8 +538,9 @@ void CHUDManager::net_Relcase(CObject* obj)
 
 CDialogHolder* CurrentDialogHolder()
 {
-	if (MainMenu()->IsActive())
+	if (MainMenu() && MainMenu()->IsActive())
 		return MainMenu();
-	else
+	else if (g_hud)
 		return HUD().GetGameUI();
+	return nullptr;
 }

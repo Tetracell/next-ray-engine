@@ -520,9 +520,13 @@ void CController::Die(CObject* who)
 
 void CController::net_Destroy()
 {
-	inherited::net_Destroy();
-
+	// Release controlled objects and stop the psy hit while the visual and the actor link still exist.
 	FreeFromControl();
+
+	if (m_psy_hit)
+		m_psy_hit->on_death();
+
+	inherited::net_Destroy();
 }
 
 void CController::net_Relcase(CObject* O)

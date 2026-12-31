@@ -240,6 +240,7 @@ void CMainMenu::Activate(bool bActivate)
 		m_deactivated_frame = Device.dwFrame;
 		m_Flags.set(flActive, FALSE);
 		m_Flags.set(flNeedChangeCapture, TRUE);
+		m_Flags.set(flNeedReloadUI, FALSE);
 
 		Device.seqRender.Remove(this);
 
@@ -255,7 +256,7 @@ void CMainMenu::Activate(bool bActivate)
 			Console->Show();
 		}
 
-		if (m_startDialog->IsShown())
+		if (m_startDialog && m_startDialog->IsShown())
 			m_startDialog->HideDialog();
 
 		CleanInternals();
@@ -550,6 +551,13 @@ void CMainMenu::OnFrame()
 	if (IsActive())
 	{
 		CheckForErrorDlg();
+		if (m_Flags.test(flNeedReloadUI) && !ModalOverStartDialog())
+		{
+			m_Flags.set(flNeedReloadUI, FALSE);
+			Activate(FALSE);
+			Activate(TRUE);
+			return;
+		}
 		bool b_is_16_9 = (float)Device.dwWidth / (float)Device.dwHeight > (UI_BASE_WIDTH / UI_BASE_HEIGHT + 0.01f);
 		if (b_is_16_9 != m_activatedScreenRatio)
 		{
@@ -770,6 +778,11 @@ void CMainMenu::CancelDownload()
 void CMainMenu::SetNeedVidRestart()
 {
 	m_Flags.set(flNeedVidRestart,TRUE);
+}
+
+void CMainMenu::SetNeedReloadUI()
+{
+	m_Flags.set(flNeedReloadUI, TRUE);
 }
 
 void CMainMenu::OnDeviceReset()

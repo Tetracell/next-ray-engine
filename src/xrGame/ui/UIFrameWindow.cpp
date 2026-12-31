@@ -87,6 +87,9 @@ void CUIFrameWindow::Draw()
 
 void CUIFrameWindow::DrawElements()
 {
+	if (!m_shader->inited())
+		return;
+
 	UIRender->SetShader(*m_shader);
 
 	Fvector2 ts;

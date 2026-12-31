@@ -158,11 +158,11 @@ void CStringTable::ReloadLanguage()
 	Destroy();
 	Init();
 
-	//reload language in menu
-	if (MainMenu()->IsActive())
+	// Defer main menu UI reload to the next frame so active option/menu scripts
+	// finish closing before m_startDialog is replaced (prevents ShowDialog UAF).
+	if (MainMenu() && MainMenu()->IsActive())
 	{
-		MainMenu()->Activate(FALSE);
-		MainMenu()->Activate(TRUE);
+		MainMenu()->SetNeedReloadUI();
 	}
 
 	if (!g_pGameLevel)
@@ -172,7 +172,8 @@ void CStringTable::ReloadLanguage()
 	refresh_npc_names();
 
 	//reload language in other UIs
-	g_hud->OnScreenResolutionChanged();
+	if (g_hud)
+		g_hud->OnScreenResolutionChanged();
 }
 
 STRING_VALUE CStringTable::ParseLine(LPCSTR str, LPCSTR skey, bool bFirst)

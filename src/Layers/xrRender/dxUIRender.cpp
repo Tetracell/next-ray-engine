@@ -28,7 +28,8 @@ void dxUIRender::SetShader(IUIShader& shader)
 	dxUIShader* pShader = (dxUIShader*)&shader;
 	VERIFY(&pShader);
 	VERIFY(pShader->hShader);
-	RCache.set_Shader(pShader->hShader);
+	if (pShader->hShader)
+		RCache.set_Shader(pShader->hShader);
 }
 
 void dxUIRender::SetAlphaRef(int aref)
@@ -157,7 +158,14 @@ void dxUIRender::SetScissor(Irect* rect)
 void dxUIRender::GetActiveTextureResolution(Fvector2& res)
 {
 	CTexture* T = RCache.get_ActiveTexture(0);
-	res.set(float(T->get_Width()), float(T->get_Height()));
+	if (!T)
+	{
+		res.set(1.0f, 1.0f);
+		return;
+	}
+	const u32 w = T->get_Width();
+	const u32 h = T->get_Height();
+	res.set(w ? float(w) : 1.0f, h ? float(h) : 1.0f);
 }
 
 bool dxUIRender::GetTextureResolution(LPCSTR name, Fvector2& res)
