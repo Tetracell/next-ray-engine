@@ -100,12 +100,12 @@ void dxImGuiRender::Render(ImDrawData* data)
     ImGui_ImplDX11_RenderDrawData(data);
     // ImGui restores only part of the device state (and clears HS/DS/CS without restoring them),
     // so drop RCache's whole cached view of it; the next draws rebind what they need.
-    RCache.Invalidate();
+    RCache.InvalidateCache();
     if (scope != gpu_timeline::no_scope)
         gpu_timeline::scope_end(scope);
 #elif defined(USE_DX10)
     ImGui_ImplDX10_RenderDrawData(data);
-    RCache.Invalidate();
+    RCache.InvalidateCache();
 #else
     ImGui_ImplDX9_RenderDrawData(data);
 #endif
