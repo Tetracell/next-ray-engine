@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include "ISheduled.h"
 
 // Called around each scheduled object's update (its name, then nullptr): stat_lua_sample's "scheduled objects"
@@ -35,7 +36,9 @@ private:
 
 	xrSRWLock ItemsLock;
 
-	volatile ISheduled* m_current_step_obj;
+	std::atomic<ISheduled*> m_current_step_obj{ nullptr };
+	std::atomic<DWORD> m_step_thread_id{ 0 };
+	std::atomic<bool> m_step_cancelled{ false };
 
 	bool m_processing_now;
 	bool m_processing_nowRT;

@@ -12,7 +12,9 @@ const float psShedulerReaction = 0.1f;
 //-------------------------------------------------------------------------------------
 void CSheduler::Initialize()
 {
-	m_current_step_obj = NULL;
+	m_current_step_obj.store(nullptr, std::memory_order_release);
+	m_step_thread_id.store(0, std::memory_order_relaxed);
+	m_step_cancelled.store(false, std::memory_order_relaxed);
 	m_processing_now = false;
 	m_processing_nowRT = false;
 	m_bTerminating = false;
@@ -128,12 +130,6 @@ bool CSheduler::internal_Unregister(ISheduled* O, BOOL RT, bool warn_on_not_foun
 	}
 	else
 	{
-		if (m_current_step_obj == O)
-		{
-			m_current_step_obj = NULL;
-			return true;
-		}
-
 		xrSRWLockGuard g(ItemsLock);
 		for (u32 i = 0; i < Items.size(); i++)
 		{
@@ -218,7 +214,8 @@ bool CSheduler::Registered(ISheduled* object) const
         }
     }
 
-    if (!count && (m_current_step_obj == object))
+    if (!count && m_current_step_obj.load(std::memory_order_acquire) == object &&
+        !m_step_cancelled.load(std::memory_order_relaxed))
     {
         VERIFY2(m_processing_now, "trying to unregister self unregistering object while not processing now");
         count = 1;
@@ -248,15 +245,18 @@ void CSheduler::Unregister(ISheduled* A)
 	VERIFY(Registered(A));
 #endif
 
-	// wait until done with m_current_step_obj
-	if (m_current_step_obj == A)
+	// The update thread can cancel its own step without waiting for the callback to return.
+	if (m_current_step_obj.load(std::memory_order_acquire) == A)
 	{
-		// Loop until the worker releases the object
-        xrSpinWait w;
-		while (m_current_step_obj == A)
+		if (m_step_thread_id.load(std::memory_order_relaxed) == GetCurrentThreadId())
 		{
-            w();
+			m_step_cancelled.store(true, std::memory_order_relaxed);
+			return;
 		}
+
+		xrSpinWait w;
+		while (m_current_step_obj.load(std::memory_order_acquire) == A)
+			w();
 	}
 
 	if (!( (!A->shedule.b_RT && m_processing_now) || (A->shedule.b_RT && m_processing_nowRT) ))
@@ -390,7 +390,9 @@ void CSheduler::ProcessStep()
 			Item& T = ItemsBatch[i];
 			if (!T.Object)
 				continue;
-			m_current_step_obj = T.Object;
+			m_step_cancelled.store(false, std::memory_order_relaxed);
+			m_step_thread_id.store(GetCurrentThreadId(), std::memory_order_relaxed);
+			m_current_step_obj.store(T.Object, std::memory_order_release);
 
 			// Update
 			u32 Elapsed = dwTime - T.dwTimeOfLastExecute;
@@ -416,15 +418,17 @@ void CSheduler::ProcessStep()
 					Msg("* [Scheduler] %.1f ms: %s", ms, T.scheduled_name.c_str());
 			}
 
-			// Fill item structure
-			Item TNext;
-			TNext.dwTimeForExecute = dwTime + dwUpdate;
-			TNext.dwTimeOfLastExecute = dwTime;
-			TNext.Object = T.Object;
-			TNext.scheduled_name = T.Object->shedule_Name();
-			ItemsProcessed.push_back(std::move(TNext));
+			if (!m_step_cancelled.load(std::memory_order_relaxed))
+			{
+				Item TNext;
+				TNext.dwTimeForExecute = dwTime + dwUpdate;
+				TNext.dwTimeOfLastExecute = dwTime;
+				TNext.Object = T.Object;
+				TNext.scheduled_name = T.Object->shedule_Name();
+				ItemsProcessed.push_back(std::move(TNext));
+			}
 
-			m_current_step_obj = NULL;
+			m_current_step_obj.store(nullptr, std::memory_order_release);
 		}
 	}
 
