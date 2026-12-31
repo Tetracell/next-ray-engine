@@ -10,6 +10,40 @@ Changes on top of v0.3.0:
 - **Sampler states keep the previous variant across anisotropy and mip bias switches** (after
   [brodrigz/xray-monolith](https://github.com/brodrigz/xray-monolith) `777c5220d`).
 
+## Credits and licenses
+
+This fork is Tom's own testing build. Most of what it adds on top of Ozicom23's neXt-Ray comes from other X-Ray engine
+projects. Every pulled commit keeps its original author in the git history, and cherry-picks name the source commit
+(`cherry picked from commit ...`). Thanks to:
+
+- **[Ozicom23/next-ray-engine](https://github.com/Ozicom23/next-ray-engine)** (neXt-Ray), by Ozicom23: the base of this
+  fork, v0.3.0. Support Ozicom23 on [Ko-fi](https://ko-fi.com/ozicom23).
+- **[themrdemonized/xray-monolith](https://github.com/themrdemonized/xray-monolith)** (Modded Exes), by themrdemonized
+  and its contributors: the engine neXt-Ray is built on, plus fixes cherry-picked from its `dev` branch. Authors of the
+  picked commits: themrdemonized (memory leak fixes, CPU topology and affinity, deferred scheduler budget, footsteps
+  script fix), TheLostInPlace (grass cache and fast details update fixes, PDA news crash, the wallmark series, HUD
+  reload and inventory slot crashes, particle and decal hangs, phase_hdao and culling mask fixes), NLTP_ASHES
+  (CUISequencer use after free), DarkSunRise (DLTX table memory), vacwave (framerate dependent weapon RPM), Vlasov Viktor
+  (DX11 model pool clear at level teardown), Dan Beste (wire crosshair vertices) and Devin Horowitz (alife register and
+  NPC enemy takeover crashes).
+- **[2048khz-gachi-rmx/next-ray-engine](https://github.com/2048khz-gachi-rmx/next-ray-engine)**, by 2048khz-gachi-rmx:
+  load time work (model decoding on worker threads, motion set locking, prefetch, patrol paths, ini and file listing
+  speedups), the physics contact crash fix, LuaJIT GC fixes and the `_g` script alias.
+- **[CnRJay/NextRay-Engine](https://github.com/CnRJay/NextRay-Engine)**, by CnRJay: 13 physics, HUD, A-Life, xrCore and
+  weapon RPM fixes (cherry-picked), and four crash and freeze fixes ported by hand (script wallmarks, HUD sound alias,
+  script sound one-shots, memory stats).
+- **[brodrigz/xray-monolith](https://github.com/brodrigz/xray-monolith)**, by brodrigz: the sampler state fix
+  (`777c5220d`), reimplemented here.
+- **[Intel HybridDetect](https://github.com/GameTechDev/HybridDetect)**, by Intel Corporation (MIT license): the CPU
+  topology detection that came with themrdemonized's affinity change. Its license is in
+  [`src/3rd party/HybridDetect/LICENSE.md`](src/3rd%20party/HybridDetect/LICENSE.md).
+
+All of the engine projects above use the same GSC Game World source license as this fork ([License.txt](License.txt)):
+the source and binaries may be shared only with that license notice kept, and never for commercial purposes. This fork
+keeps it unchanged, and release zips ship it (with the HybridDetect notice) in
+`bin\neXt-Ray licenses`. Third-party libraries in `src/3rd party` keep their own
+licenses.
+
 Everything below the line is Ozicom23's README, unedited.
 
 ---

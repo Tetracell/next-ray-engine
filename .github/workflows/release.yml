@@ -83,6 +83,10 @@ jobs:
         # A current shader compiler next to the exes: the 2013 d3dcompiler_47 of Proton and Wine prefixes (Steam Deck,
         # macOS) can't compile Atmospherics 2.69. Streamline's DLLs come with GAMMA
         copy-item -path "${env:ProgramFiles(x86)}/Windows Kits/10/Redist/D3D/x64/d3dcompiler_47.dll" -destination "./package/bin"
+        # License notices that must travel with the binaries: GSC's source license (clause 2) and Intel HybridDetect (MIT)
+        new-item -path "./package/bin/neXt-Ray licenses" -itemtype directory -force
+        copy-item -path "./License.txt" -destination "./package/bin/neXt-Ray licenses/License.txt"
+        copy-item -path "./src/3rd party/HybridDetect/LICENSE.md" -destination "./package/bin/neXt-Ray licenses/HybridDetect LICENSE.md"
         new-item -path "./package_pdb/bin" -itemtype directory -force
         copy-item -path "./_build/_game/bin_dbg/*.pdb" -destination "./package_pdb/bin"
         foreach ($f in "AnomalyDX11AVX.exe", "d3dcompiler_47.dll") {
