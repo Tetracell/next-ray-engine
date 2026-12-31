@@ -35,6 +35,8 @@ void CSoundRender_Core::update(const Fvector& P, const Fvector& D, const Fvector
 		default_device_changed();
 	}
 
+	if (!bReady) return;
+
 	bLocked = TRUE;
 	float new_tm = Timer.GetElapsed_sec();
 	fTimer_Delta = new_tm - fTimer_Value;

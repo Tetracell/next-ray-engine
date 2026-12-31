@@ -20,6 +20,7 @@ CSoundRender_Source* CSoundRender_Core::i_create_source(LPCSTR name)
 
 	// Load a _new one
 	CSoundRender_Source* S = xr_new<CSoundRender_Source>();
+	// Keep a zero-length source if both the requested sound and its fallback fail to load.
 	S->load(id);
 	s_sources.insert({id, S});
 	return S;
@@ -58,16 +59,21 @@ void CSoundRender_Core::i_create_all_sources()
 			UNUSED(scope);
 		}
 
-		CSoundRender_Source* S = new CSoundRender_Source();
+		CSoundRender_Source* S = xr_new<CSoundRender_Source>();
 		if (!S->load(id, true))
 		{
-			delete S;
+			xr_delete(S);
 			return;
 		}
 
-		lock.Enter();
-		s_sources.insert({ id, S });
-		lock.Leave();
+		bool inserted;
+		{
+			ScopeLock scope(&lock);
+			inserted = s_sources.insert({ id, S }).second;
+			UNUSED(scope);
+		}
+		if (!inserted)
+			xr_delete(S);
 	};
 
 	xr_parallel_foreach(flist.begin(), flist.end(), processFile);

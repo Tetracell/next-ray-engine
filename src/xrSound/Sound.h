@@ -264,6 +264,8 @@ public:
 		{
 			position.set(0.0f, 0.0f, 0.0f);
 			velocity.set(0.0f, 0.0f, 0.0f);
+			curVelocity.set(0.f, 0.f, 0.f);
+			prevVelocity.set(0.f, 0.f, 0.f);
 			accVelocity.set(0.f, 0.f, 0.f);
 
 			// demonized: add pitch variation
@@ -308,11 +310,16 @@ public:
 
 	IC virtual void update_velocity(const float dt)
 	{
-		float a = soundSmoothingParams::getTimeDeltaSmoothing();
+		if (!(dt > EPS_S))
+			return;
+
+		const float a = soundSmoothingParams::getTimeDeltaSmoothing();
 		int p = soundSmoothingParams::power;
 		accVelocity.x = soundSmoothingParams::getSmoothedValue(curVelocity.x * p / dt, accVelocity.x, a);
 		accVelocity.y = soundSmoothingParams::getSmoothedValue(curVelocity.y * p / dt, accVelocity.y, a);
 		accVelocity.z = soundSmoothingParams::getSmoothedValue(curVelocity.z * p / dt, accVelocity.z, a);
+		if (!_valid(accVelocity))
+			accVelocity.set(0.f, 0.f, 0.f);
 		velocity.set(accVelocity);
 
 		//Msg("VELOC: %f", velocity.magnitude());

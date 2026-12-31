@@ -352,9 +352,14 @@ void CSoundRender_Core::attach_tail(ref_sound& S, const char* fName)
 
 	u32 idx = S._p->fn_attached[0].size() ? 1 : 0;
 
-	S._p->fn_attached[idx] = fn;
-
 	CSoundRender_Source* s = SoundRender->i_create_source(fn);
+	if (!s->bytes_total() || s->bytes_total() > u32(-1) - S._p->dwBytesTotal)
+	{
+		SoundRender->i_destroy_source(s);
+		return;
+	}
+
+	S._p->fn_attached[idx] = fn;
 	S._p->dwBytesTotal += s->bytes_total();
 	S._p->fTimeTotal += s->length_sec();
 	if (S._feedback())

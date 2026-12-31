@@ -25,9 +25,9 @@ BOOL CSoundRender_Target::_initialize()
 
 void CSoundRender_Target::_destroy()
 {
+	dettach();
 	m_pEmitter = nullptr;
 	rendering = FALSE;
-	wave = 0;
 }
 
 void CSoundRender_Target::start(CSoundRender_Emitter* E)
@@ -77,13 +77,24 @@ extern long ov_tell_func(void* datasource);
 
 void CSoundRender_Target::attach()
 {
-	VERIFY(0==wave);
+	VERIFY(!wave);
 	VERIFY(m_pEmitter);
+	LPCSTR fileName = m_pEmitter->source()->pname.c_str();
+	wave = FS.r_open(fileName);
+	if (!wave || wave->length() <= 0)
+	{
+		Msg("! SOUND: Can't open wave file: %s", fileName);
+		if (wave)
+			FS.r_close(wave);
+		return;
+	}
+
 	ov_callbacks ovc = {ov_read_func, ov_seek_func, ov_close_func, ov_tell_func};
-	wave = FS.r_open(m_pEmitter->source()->pname.c_str());
-	R_ASSERT3(wave&&wave->length(), "Can't open wave file:", m_pEmitter->source()->pname.c_str());
-	ov_open_callbacks(wave, &ovf,NULL, 0, ovc);
-	VERIFY(0!=wave);
+	if (ov_open_callbacks(wave, &ovf, nullptr, 0, ovc) < 0)
+	{
+		Msg("! SOUND: Can't decode wave file: %s", fileName);
+		FS.r_close(wave);
+	}
 }
 
 void CSoundRender_Target::dettach()

@@ -13,6 +13,7 @@ CSoundRender_TargetA::CSoundRender_TargetA(): CSoundRender_Target()
 	cache_gain = 0.f;
 	cache_pitch = 1.f;
 	pSource = 0;
+	ZeroMemory(pBuffers, sizeof(pBuffers));
 	Slot = u32(-1);
 }
 
@@ -28,32 +29,42 @@ void CSoundRender_TargetA::SetSlot(ALuint NewSlot)
 BOOL CSoundRender_TargetA::_initialize()
 {
 	inherited::_initialize();
-	// initialize buffer
-	A_CHK(alGenBuffers (sdef_target_count, pBuffers));
-	alGenSources(1, &pSource);
-	ALenum error = alGetError();
-	if (AL_NO_ERROR == error)
+	alGetError();
+	alGenBuffers(sdef_target_count, pBuffers);
+	const ALenum bufferError = alGetError();
+	if (bufferError != AL_NO_ERROR)
 	{
-		A_CHK(alSourcei (pSource, AL_LOOPING, AL_FALSE));
-		A_CHK(alSourcef (pSource, AL_MIN_GAIN, 0.f));
-		A_CHK(alSourcef (pSource, AL_MAX_GAIN, 1.f));
-		A_CHK(alSourcef (pSource, AL_GAIN, cache_gain));
-		A_CHK(alSourcef (pSource, AL_PITCH, cache_pitch));
-		return TRUE;
-	}
-	else
-	{
-		Msg("! sound: OpenAL: Can't create source. Error: %s.", (LPCSTR)alGetString(error));
+		Msg("! sound: OpenAL: Can't create buffers. Error: %s.", (LPCSTR)alGetString(bufferError));
 		return FALSE;
 	}
+
+	alGenSources(1, &pSource);
+	const ALenum sourceError = alGetError();
+	if (sourceError != AL_NO_ERROR)
+	{
+		Msg("! sound: OpenAL: Can't create source. Error: %s.", (LPCSTR)alGetString(sourceError));
+		return FALSE;
+	}
+
+	A_CHK(alSourcei (pSource, AL_LOOPING, AL_FALSE));
+	A_CHK(alSourcef (pSource, AL_MIN_GAIN, 0.f));
+	A_CHK(alSourcef (pSource, AL_MAX_GAIN, 1.f));
+	A_CHK(alSourcef (pSource, AL_GAIN, cache_gain));
+	A_CHK(alSourcef (pSource, AL_PITCH, cache_pitch));
+	return TRUE;
 }
 
 void CSoundRender_TargetA::_destroy()
 {
-	// clean up target
-	if (alIsSource(pSource))
+	if (pSource != 0 && alIsSource(pSource))
 		alDeleteSources(1, &pSource);
-	A_CHK(alDeleteBuffers (sdef_target_count, pBuffers));
+	pSource = 0;
+	for (ALuint& buffer : pBuffers)
+	{
+		if (buffer != 0 && alIsBuffer(buffer))
+			alDeleteBuffers(1, &buffer);
+		buffer = 0;
+	}
 	inherited::_destroy();
 }
 
@@ -75,18 +86,20 @@ void CSoundRender_TargetA::start(CSoundRender_Emitter* E)
 
 void CSoundRender_TargetA::render()
 {
+	if (!buf_block)
+	{
+		inherited::render();
+		return;
+	}
+
 	for (u32 buf_idx = 0; buf_idx < sdef_target_count; buf_idx++)
 		fill_block(pBuffers[buf_idx]);
 
 	A_CHK(alSourceQueueBuffers(pSource, sdef_target_count, pBuffers));
-	if (Slot != u32(-1) && !m_pEmitter->bIntro)
+	if (Slot != u32(-1))
 	{
-		A_CHK(alSource3i(pSource, AL_AUXILIARY_SEND_FILTER, Slot, 0, AL_FILTER_NULL));
-	}
-	// demonized: explicitly disable effects by sending sounds to null slot, ie. not sending
-	else
-	{
-		A_CHK(alSource3i(pSource, AL_AUXILIARY_SEND_FILTER, AL_EFFECTSLOT_NULL, 0, NULL));
+		const ALint sendSlot = m_pEmitter->bIntro ? AL_EFFECTSLOT_NULL : static_cast<ALint>(Slot);
+		A_CHK(alSource3i(pSource, AL_AUXILIARY_SEND_FILTER, sendSlot, 0, AL_FILTER_NULL));
 	}
 	A_CHK(alSourcePlay(pSource));
 
@@ -107,6 +120,8 @@ void CSoundRender_TargetA::stop()
 void CSoundRender_TargetA::rewind()
 {
 	inherited::rewind();
+	if (!buf_block)
+		return;
 
 	A_CHK(alSourceStop(pSource));
 	A_CHK(alSourcei (pSource, AL_BUFFER, NULL));
@@ -119,8 +134,10 @@ void CSoundRender_TargetA::rewind()
 void CSoundRender_TargetA::update()
 {
 	inherited::update();
+	if (!buf_block)
+		return;
 
-	ALint processed;
+	ALint processed = 0;
 	// Get status
 	A_CHK(alGetSourcei(pSource, AL_BUFFERS_PROCESSED, &processed));
 
@@ -128,14 +145,17 @@ void CSoundRender_TargetA::update()
 	{
 		while (processed)
 		{
-			ALuint BufferID;
+			ALuint BufferID = 0;
 			A_CHK(alSourceUnqueueBuffers(pSource, 1, &BufferID));
-			fill_block(BufferID);
-			A_CHK(alSourceQueueBuffers(pSource, 1, &BufferID));
+			if (BufferID)
+			{
+				fill_block(BufferID);
+				A_CHK(alSourceQueueBuffers(pSource, 1, &BufferID));
+			}
 			--processed;
 		}
 
-		ALint state;
+		ALint state = AL_STOPPED;
 		A_CHK(alGetSourcei(pSource, AL_SOURCE_STATE, &state));
 		if (state == AL_STOPPED)
 		A_CHK(alSourcePlay(pSource));
@@ -144,7 +164,7 @@ void CSoundRender_TargetA::update()
 	{
 		// processed == 0
 		// check play status -- if stopped then queue is not being filled fast enough
-		ALint state;
+		ALint state = AL_STOPPED;
 		A_CHK(alGetSourcei(pSource, AL_SOURCE_STATE, &state));
 		if (state != AL_PLAYING)
 		{
@@ -193,9 +213,11 @@ void CSoundRender_TargetA::fill_parameters()
 	float _pitch = m_pEmitter->p_source.freq;
 	clamp(_pitch, EPS_L, 2.f);
 
-	if (!fsimilar(cache_pitch, _pitch * psSpeedOfSound))
+	const float scaledPitch = _pitch * psSpeedOfSound;
+	const float targetPitch = _valid(scaledPitch) && scaledPitch > EPS_S ? scaledPitch : EPS_S;
+	if (!fsimilar(cache_pitch, targetPitch))
 	{
-		cache_pitch = _pitch * psSpeedOfSound;
+		cache_pitch = targetPitch;
 
 		// Only update time to stop for non-looped sounds
 		if (!m_pEmitter->iPaused && (m_pEmitter->m_current_state == CSoundRender_Emitter::stStarting || m_pEmitter->m_current_state == CSoundRender_Emitter::stPlaying || m_pEmitter->m_current_state == CSoundRender_Emitter::stSimulating))
