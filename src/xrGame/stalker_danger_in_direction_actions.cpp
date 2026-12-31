@@ -26,6 +26,11 @@
 #include "cover_evaluators.h"
 #include "ai_space.h"
 #include "cover_manager.h"
+#include "level.h"
+#include "seniority_hierarchy_holder.h"
+#include "team_hierarchy_holder.h"
+#include "squad_hierarchy_holder.h"
+#include "group_hierarchy_holder.h"
 #include "stalker_movement_restriction.h"
 
 using namespace StalkerDecisionSpace;
@@ -346,7 +351,7 @@ void CStalkerActionDangerInDirectionDetour::finalize()
 
 	if (object().g_Alive())
 	{
-		if (CAgentManager* mgr = object().get_agent_manager())
+		if (CAgentManager* mgr = Level().seniority_holder().team(object().g_Team()).squad(object().g_Squad()).group(object().g_Group()).get_agent_manager())
 			mgr->member().member(&object()).detour(false);
 	}
 }

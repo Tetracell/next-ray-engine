@@ -1421,7 +1421,6 @@ void CCharacterPhysicsSupport::PHGetLinearVell(Fvector& velocity)
 
 void CCharacterPhysicsSupport::CreateIKController()
 {
-	xrCriticalSectionGuard bonesDestroyGuard(&Device.m_bones_destroy_cs);
 	VERIFY(!m_ik_controller);
 	m_ik_controller = xr_new<CIKLimbsController>();
 	m_ik_controller->Create(&m_EntityAlife);
@@ -1429,7 +1428,6 @@ void CCharacterPhysicsSupport::CreateIKController()
 
 void CCharacterPhysicsSupport::DestroyIKController()
 {
-	xrCriticalSectionGuard bonesDestroyGuard(&Device.m_bones_destroy_cs);
 	if (!m_ik_controller)return;
 	m_ik_controller->Destroy(&m_EntityAlife);
 	xr_delete(m_ik_controller);

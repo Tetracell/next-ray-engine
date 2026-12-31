@@ -37,6 +37,7 @@ namespace ALife
 {
 	typedef u64 _CLASS_ID; // Class ID
 	typedef u16 _OBJECT_ID; // Object ID
+	constexpr _OBJECT_ID INVALID_OBJECT_ID = _OBJECT_ID(-1); // same value as u16(-1) / 0xffff used elsewhere
 	typedef u64 _TIME_ID; // Time  ID
 	typedef u32 _EVENT_ID; // Event ID
 	typedef u32 _TASK_ID; // Event ID
