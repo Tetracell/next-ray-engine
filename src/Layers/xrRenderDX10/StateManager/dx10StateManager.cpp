@@ -346,9 +346,14 @@ void dx10StateManager::SetColorWriteEnable(u32 WriteMask)
 	//}
 
 	UINT8 WMask = (UINT8)WriteMask;
+#ifdef USE_DX11
+	const int rtCount = m_BDesc.IndependentBlendEnable ? 4 : 1;
+#else
+	const int rtCount = 4;
+#endif
 
 	bool bNeedUpdate = false;
-	for (int i = 0; i < 4; ++i)
+	for (int i = 0; i < rtCount; ++i)
 	{
 #ifdef USE_DX11
 		if (m_BDesc.RenderTarget[i].RenderTargetWriteMask != WMask)
@@ -361,7 +366,7 @@ void dx10StateManager::SetColorWriteEnable(u32 WriteMask)
 	if (bNeedUpdate)
 	{
 		m_bBSChanged = true;
-		for (int i = 0; i < 4; ++i)
+		for (int i = 0; i < rtCount; ++i)
 #ifdef USE_DX11
 			m_BDesc.RenderTarget[i].RenderTargetWriteMask = WMask;
 #else

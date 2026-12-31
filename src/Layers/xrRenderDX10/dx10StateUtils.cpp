@@ -345,7 +345,8 @@ namespace dx10StateUtils
 		if (desc1.AlphaToCoverageEnable != desc2.AlphaToCoverageEnable) return false;
 		if (desc1.IndependentBlendEnable != desc2.IndependentBlendEnable) return false;
 
-		for (int i = 0; i < 4/*8*//*It's quick fix for dx11 port because of mispatch of desc*/; ++i)
+		const int rtCount = desc1.IndependentBlendEnable ? 8 : 1;
+		for (int i = 0; i < rtCount; ++i)
 		{
 			if (desc1.RenderTarget[i].SrcBlend != desc2.RenderTarget[i].SrcBlend) return false;
 			if (desc1.RenderTarget[i].DestBlend != desc2.RenderTarget[i].DestBlend) return false;
@@ -451,7 +452,8 @@ namespace dx10StateUtils
 		Hash.AddData(&desc.AlphaToCoverageEnable, sizeof(desc.AlphaToCoverageEnable));
 		Hash.AddData(&desc.IndependentBlendEnable, sizeof(desc.IndependentBlendEnable));
 
-		for (int i = 0; i < 8; ++i)
+		const int rtCount = desc.IndependentBlendEnable ? 8 : 1;
+		for (int i = 0; i < rtCount; ++i)
 		{
 			Hash.AddData(&desc.RenderTarget[i].SrcBlend, sizeof(desc.RenderTarget[i].SrcBlend));
 			Hash.AddData(&desc.RenderTarget[i].DestBlend, sizeof(desc.RenderTarget[i].DestBlend));
@@ -513,12 +515,17 @@ namespace dx10StateUtils
 
 	void ValidateState(D3D_RASTERIZER_DESC& desc)
 	{
+		desc.FrontCounterClockwise = desc.FrontCounterClockwise ? TRUE : FALSE;
+		desc.DepthClipEnable = desc.DepthClipEnable ? TRUE : FALSE;
+		desc.ScissorEnable = desc.ScissorEnable ? TRUE : FALSE;
+		desc.MultisampleEnable = desc.MultisampleEnable ? TRUE : FALSE;
+		desc.AntialiasedLineEnable = desc.AntialiasedLineEnable ? TRUE : FALSE;
 	}
 
 	void ValidateState(D3D_DEPTH_STENCIL_DESC& desc)
 	{
-		VERIFY((desc.DepthEnable==0) || (desc.DepthEnable==1));
-		VERIFY((desc.StencilEnable==0) || (desc.StencilEnable==1));
+		desc.DepthEnable = desc.DepthEnable ? TRUE : FALSE;
+		desc.StencilEnable = desc.StencilEnable ? TRUE : FALSE;
 
 		if (!desc.DepthEnable)
 		{
@@ -546,15 +553,19 @@ namespace dx10StateUtils
 #ifdef USE_DX11
 	void ValidateState(D3D_BLEND_DESC& desc)
 	{
+		desc.AlphaToCoverageEnable = desc.AlphaToCoverageEnable ? TRUE : FALSE;
+		desc.IndependentBlendEnable = desc.IndependentBlendEnable ? TRUE : FALSE;
+
+		const int rtCount = desc.IndependentBlendEnable ? 8 : 1;
 		BOOL bBlendEnable = FALSE;
 
-		for (int i = 0; i < 8; ++i)
+		for (int i = 0; i < rtCount; ++i)
 		{
-			VERIFY((desc.RenderTarget[i].BlendEnable==0) || (desc.RenderTarget[i].BlendEnable==1));
+			desc.RenderTarget[i].BlendEnable = desc.RenderTarget[i].BlendEnable ? TRUE : FALSE;
 			bBlendEnable |= desc.RenderTarget[i].BlendEnable;
 		}
 
-		for (int i = 0; i < 8; ++i)
+		for (int i = 0; i < rtCount; ++i)
 		{
 			if (!bBlendEnable)
 			{
@@ -610,6 +621,21 @@ namespace dx10StateUtils
 					desc.RenderTarget[i].DestBlendAlpha = D3D_BLEND_INV_SRC1_ALPHA;
 					break;
 				}
+			}
+		}
+
+		if (!desc.IndependentBlendEnable)
+		{
+			for (int i = 1; i < 8; ++i)
+			{
+				desc.RenderTarget[i].BlendEnable = FALSE;
+				desc.RenderTarget[i].SrcBlend = D3D_BLEND_ONE;
+				desc.RenderTarget[i].DestBlend = D3D_BLEND_ZERO;
+				desc.RenderTarget[i].BlendOp = D3D_BLEND_OP_ADD;
+				desc.RenderTarget[i].SrcBlendAlpha = D3D_BLEND_ONE;
+				desc.RenderTarget[i].DestBlendAlpha = D3D_BLEND_ZERO;
+				desc.RenderTarget[i].BlendOpAlpha = D3D_BLEND_OP_ADD;
+				desc.RenderTarget[i].RenderTargetWriteMask = D3D_COLOR_WRITE_ENABLE_ALL;
 			}
 		}
 	}
