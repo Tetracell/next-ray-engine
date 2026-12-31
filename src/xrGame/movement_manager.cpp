@@ -55,6 +55,11 @@ CMovementManager::~CMovementManager()
 	xr_delete(m_detail_path_manager);
 	xr_delete(m_patrol_path_manager);
 
+	if (m_level_path_builder)
+		m_level_path_builder->remove();
+	if (m_detail_path_builder)
+		m_detail_path_builder->remove();
+
 	xr_delete(m_level_path_builder);
 	xr_delete(m_detail_path_builder);
 }
@@ -319,6 +324,7 @@ void CMovementManager::teleport(u32 game_vertex_id)
 void CMovementManager::clear_path()
 {
 	m_detail_path_manager->m_path.clear();
+	level_path_builder().remove();
 	detail_path_builder().remove();
 }
 

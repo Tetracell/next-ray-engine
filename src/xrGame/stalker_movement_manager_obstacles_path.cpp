@@ -148,7 +148,8 @@ void stalker_movement_manager_obstacles::build_level_path()
 
 		if (level_path().failed())
 		{
-			if (!pure_search_tried)
+			const bool had_static_obstacles = !m_static_obstacles.active_query().area().empty();
+			if (!pure_search_tried && had_static_obstacles)
 			{
 				pure_search_tried = true;
 
@@ -160,6 +161,10 @@ void stalker_movement_manager_obstacles::build_level_path()
 				inherited::build_level_path();
 
 				pure_search_result = !level_path().failed();
+			}
+			else
+			{
+				pure_search_tried = true;
 			}
 
 			if (!pure_search_result)

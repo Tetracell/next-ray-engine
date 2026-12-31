@@ -22,9 +22,13 @@ protected:
 private:
 	const PATH* m_level_path;
 	u32 m_path_vertex_index;
+	bool m_detail_queued;
 
 public:
-	IC CDetailPathBuilder(CMovementManager* object)
+	IC CDetailPathBuilder(CMovementManager* object) :
+		m_level_path(nullptr),
+		m_path_vertex_index(0),
+		m_detail_queued(false)
 	{
 		VERIFY(object);
 		m_object = object;
@@ -38,6 +42,9 @@ public:
 
 	void register_to_process()
 	{
+		if (m_detail_queued || m_object->m_wait_for_distributed_computation)
+			return;
+		m_detail_queued = true;
 		m_object->m_wait_for_distributed_computation = true;
 		Device.seqParallel.push_back(xr_make_delegate(this, &CDetailPathBuilder::process));
 	}
@@ -47,7 +54,10 @@ public:
 		PROF_EVENT("CDetailPathBuilder::process_impl", PROF_CAT(Navigation));
 		mt_timed_sum t(mt_t_paths);
 		if (separate_computing)
+		{
+			m_detail_queued = false;
 			m_object->m_wait_for_distributed_computation = false;
+		}
 
 		m_object->detail().build_path(*m_level_path, m_path_vertex_index);
 
@@ -66,8 +76,11 @@ public:
 
 	IC void remove()
 	{
-		if (m_object->m_wait_for_distributed_computation)
+		if (m_detail_queued)
+		{
+			m_detail_queued = false;
 			m_object->m_wait_for_distributed_computation = false;
+		}
 
 		Device.remove_from_seq_parallel(
 			xr_make_delegate(

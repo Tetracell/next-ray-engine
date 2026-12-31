@@ -19,6 +19,7 @@
 #include "doors_actor.h"
 #include "doors_manager.h"
 #include "level_path_builder.h"
+#include "mt_config.h"
 
 #ifndef MASTER_GOLD
 #	include "ai_debug.h"
@@ -64,6 +65,15 @@ CRestrictedObject* stalker_movement_manager_obstacles::create_restricted_object(
 void stalker_movement_manager_obstacles::rebuild_path()
 {
 	level_path().make_inactual();
+
+	// Route obstacle-avoidance rebuilds through the budgeted seqPathBuild queue when
+	// distributed level-path building is active, avoiding synchronous main-thread A* spikes
+	// when a full squad crowds around doorways or cover on aggro.
+	if (can_use_distributed_computations(mtLevelPath))
+	{
+		update_path();
+		return;
+	}
 
 	// building level path
 	set_build_path_at_once();
