@@ -110,10 +110,10 @@ void CObjectHandlerPlanner::set_goal(MonsterSpace::EObjectAction object_action, 
 		m_next_time_change = Device.dwTimeGlobal + m_queue_interval;
 
 		weapon->SetQueueSize(m_queue_size);
-		this->action(uid(weapon->ID(), eWorldOperatorQueueWait1)).set_inertia_time(
-			m_queue_interval ? m_queue_interval : 300);
-		this->action(uid(weapon->ID(), eWorldOperatorQueueWait2)).set_inertia_time(
-			m_queue_interval ? m_queue_interval : 300);
+		if (CSActionBase* wait1 = get_operator(uid(weapon->ID(), eWorldOperatorQueueWait1)))
+			wait1->set_inertia_time(m_queue_interval ? m_queue_interval : 300);
+		if (CSActionBase* wait2 = get_operator(uid(weapon->ID(), eWorldOperatorQueueWait2)))
+			wait2->set_inertia_time(m_queue_interval ? m_queue_interval : 300);
 	}
 }
 

@@ -328,7 +328,8 @@ void CObjectHandler::set_inertia(const CWeapon& weapon, const u32& action_id, co
 	_condition_type operator_id = planner().uid(weapon.ID(), action_id);
 	operator_type* action = planner().get_operator(operator_id);
 	VERIFY(action);
-	action->set_inertia_time(aim_time);
+	if (action)
+		action->set_inertia_time(aim_time);
 }
 
 void CObjectHandler::aim_time(const CWeapon& weapon, const u32& aim_time) const
@@ -347,7 +348,7 @@ u32 CObjectHandler::aim_time(const CWeapon& weapon) const
 	typedef CObjectHandlerPlanner::CSActionBase operator_type;
 	operator_type* aim = planner().get_operator(operator_id);
 	VERIFY(aim);
-	return (aim->inertia_time());
+	return (aim ? aim->inertia_time() : 0);
 }
 
 bool CObjectHandler::is_weapon_going_to_be_strapped(CGameObject const* object) const

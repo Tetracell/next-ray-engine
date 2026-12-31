@@ -31,6 +31,8 @@
 TEMPLATE_SPECIALIZATION
 IC CPlanner::CActionPlanner() :
 	m_initialized(false),
+	m_current_action_id(_action_id_type(-1)),
+	m_object(nullptr),
 	m_loaded(false),
 	m_solving(false)
 {
@@ -90,15 +92,19 @@ void CPlanner::update()
 	{
 		// printing current world state
 		show						();
+		_operator_ptr cur = initialized() ? get_operator(current_action_id()) : nullptr;
 		Msg("!ERROR: there is no action sequence, which can transfer current world state to the target one action[%s] object[%s]",
-		    initialized() ? current_action().m_action_name : "<none>", object_name());
+		    cur ? cur->m_action_name : "<none>", object_name());
 		show_current_world_state	();
 		show_target_world_state		();
 	}
 #else
 	if (bDbgAct && m_failed)
+	{
+		_operator_ptr cur = initialized() ? get_operator(current_action_id()) : nullptr;
 		Msg("!ERROR: there is no action sequence, which can transfer current world state to the target one. action[%s]",
-		    initialized() ? current_action().m_action_name : "<none>");
+		    cur ? cur->m_action_name : "<none>");
+	}
 #endif
 
 	THROW(!solution().empty());
@@ -109,40 +115,68 @@ void CPlanner::update()
 
 	if (initialized())
 	{
-		if (current_action_id() != solution().front() && allow_action_switch(current_action_id(), solution().front()))
+		_operator_ptr cur = get_operator(current_action_id());
+		if (!cur)
 		{
-			current_action().finalize();
-			m_current_action_id = solution().front();
-			//Alundaio: More detailed logging for initializing action
-			if (bDbgAct == true)
-				Msg("DEBUG: Action [%s] initializing", current_action().m_action_name);
-			current_action().initialize();
+			m_initialized = false;
+			m_current_action_id = _action_id_type(-1);
+		}
+		else if (current_action_id() != solution().front() && allow_action_switch(current_action_id(), solution().front()))
+		{
+			cur = initialized() ? get_operator(current_action_id()) : nullptr;
+			if (cur)
+				cur->finalize();
+			m_initialized = false;
+			m_current_action_id = _action_id_type(-1);
 		}
 	}
-	else
+
+	if (!initialized())
 	{
+		if (solution().empty())
+			return;
+		const _action_id_type next_id = solution().front();
+		_operator_ptr next = get_operator(next_id);
+		if (!next)
+			return;
 		m_initialized = true;
-		m_current_action_id = solution().front();
+		m_current_action_id = next_id;
 		//Alundaio: More detailed logging for initializing action
 		if (bDbgAct == true)
-			Msg("DEBUG: Action [%s] initializing", current_action().m_action_name);
-		current_action().initialize();
+			Msg("DEBUG: Action [%s] initializing", next->m_action_name);
+		next->initialize();
+	}
+
+	if (!initialized())
+		return;
+
+	_operator_ptr active = get_operator(current_action_id());
+	if (!active)
+	{
+		m_initialized = false;
+		m_current_action_id = _action_id_type(-1);
+		return;
 	}
 
 	//Alundaio: More detailed logging for executing action; Knowing the last executing action before a crash can be very useful for debugging
 	if (bDbgAct == true)
-		Msg("DEBUG: Action [%s] executing", current_action().m_action_name);
+		Msg("DEBUG: Action [%s] executing", active->m_action_name);
 
 	//-Alundaio: Debug Action
 
-	current_action().execute();
+	active->execute();
 }
 
 TEMPLATE_SPECIALIZATION
 IC void CPlanner::finalize()
 {
-	current_action().finalize();
+	if (initialized())
+	{
+		if (_operator_ptr cur = get_operator(current_action_id()))
+			cur->finalize();
+	}
 	m_initialized = false;
+	m_current_action_id = _action_id_type(-1);
 }
 
 TEMPLATE_SPECIALIZATION
@@ -215,13 +249,15 @@ IC void CPlanner::add_effect(_world_operator* action, _condition_type condition_
 TEMPLATE_SPECIALIZATION
 LPCSTR CPlanner::action2string		(const _action_id_type &action_id)
 {
-	return			(action(action_id).m_action_name);
+	_operator_ptr op = get_operator(action_id);
+	return			(op ? op->m_action_name : "<unknown>");
 }
 
 TEMPLATE_SPECIALIZATION
 LPCSTR CPlanner::property2string	(const _condition_type &property_id)
 {
-	return			(evaluator(property_id).m_evaluator_name);//itoa(property_id,m_temp_string,10));
+	auto* eval = inherited::evaluator(property_id);
+	return			(eval ? eval->m_evaluator_name : "<unknown>");//itoa(property_id,m_temp_string,10));
 }
 
 TEMPLATE_SPECIALIZATION
@@ -264,6 +300,11 @@ IC void CPlanner::remove_operator(const _edge_type& operator_id)
 		)
 	);
 #endif
+	if (m_initialized && (m_current_action_id == operator_id))
+	{
+		m_initialized = false;
+		m_current_action_id = _action_id_type(-1);
+	}
 	inherited::remove_operator(operator_id);
 }
 

@@ -1371,8 +1371,10 @@ bool CAI_Stalker::can_cry_enemy_is_wounded() const
 		return (false);
 
 	typedef CActionPlannerActionScript<CAI_Stalker> planner_type;
-	planner_type* planner = smart_cast<planner_type*>(&brain().current_action());
+	planner_type* planner = smart_cast<planner_type*>(brain().get_operator(brain().current_action_id()));
 	VERIFY(planner);
+	if (!planner || !planner->initialized())
+		return (false);
 
 	switch (planner->current_action_id())
 	{
