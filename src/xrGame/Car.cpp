@@ -293,6 +293,7 @@ BOOL CCar::net_Spawn(CSE_Abstract* DC)
         }
     }
 
+    xr_delete(m_car_drone);
     if (ini->section_exist("drone_definition"))
     {
         m_car_drone = xr_new<CCarDrone>(this);
@@ -360,6 +361,7 @@ void CCar::net_Destroy()
 	m_driving_wheels.clear();
 	m_exhausts.clear();
 	m_breaking_wheels.clear();
+	m_doors_update.clear();
 	m_doors.clear();
 	m_gear_ratious.clear();
 	m_car_sound->Destroy();
@@ -424,13 +426,14 @@ void CCar::RestoreNetState(CSE_PHSkeleton* po)
 	CPHSkeleton::RestoreNetState(po);
 
 	CSE_ALifeCar* co = smart_cast<CSE_ALifeCar*>(po);
+	if (!co) return;
 
 	{
 		xr_map<u16, SDoor>::iterator i, e;
 		xr_vector<CSE_ALifeCar::SDoorState>::iterator ii = co->door_states.begin();
 		i = m_doors.begin();
 		e = m_doors.end();
-		for (; i != e; ++i, ++ii)
+		for (; i != e && ii != co->door_states.end(); ++i, ++ii)
 		{
 			i->second.RestoreNetState(*ii);
 		}
@@ -440,7 +443,7 @@ void CCar::RestoreNetState(CSE_PHSkeleton* po)
 		xr_vector<CSE_ALifeCar::SWheelState>::iterator ii = co->wheel_states.begin();
 		i = m_wheels_map.begin();
 		e = m_wheels_map.end();
-		for (; i != e; ++i, ++ii)
+		for (; i != e && ii != co->wheel_states.end(); ++i, ++ii)
 		{
 			i->second.RestoreNetState(*ii);
 		}
@@ -1835,6 +1838,7 @@ float CCar::EnginePower()
 
 float CCar::DriveWheelsMeanAngleRate()
 {
+	if (m_driving_wheels.empty()) return 0.f;
 	xr_vector<SWheelDrive>::iterator i, e;
 	i = m_driving_wheels.begin();
 	e = m_driving_wheels.end();
@@ -2009,7 +2013,8 @@ void CCar::PhDataUpdate(float step)
 		}
 	}
 
-	m_steer_angle = m_steering_wheels.begin()->GetSteerAngle() * 0.1f + m_steer_angle * 0.9f;
+	if (!m_steering_wheels.empty())
+		m_steer_angle = m_steering_wheels.begin()->GetSteerAngle() * 0.1f + m_steer_angle * 0.9f;
 	VERIFY(_valid(m_steer_angle));
 }
 
@@ -2254,6 +2259,7 @@ void CCar::SetThrottle(float k)
 
 float CCar::EngineCurTorque()
 {
+	if (fis_zero(m_current_rpm)) return 0.f;
 	return m_current_engine_power / m_current_rpm;
 }
 

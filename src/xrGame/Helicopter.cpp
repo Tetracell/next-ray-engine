@@ -17,7 +17,6 @@ float STEP = 0.02f;
 
 CHelicopter::CHelicopter()
 {
-	m_pParticle = NULL;
 	m_light_render = NULL;
 	m_lanim = NULL;
 
@@ -332,14 +331,15 @@ void CHelicopter::MoveStep()
 	}
 	else
 	{
+		dir.setHP(m_movement.currPathH, m_movement.currPathP);
+		dir.normalize_safe();
+		pathDir = dir;
 		//go stopping
 		if (!fis_zero(m_movement.curLinearSpeed))
 		{
 			m_movement.curLinearAcc = -m_movement.LinearAcc_bk;
 
 			float vp = m_movement.curLinearSpeed * STEP + (m_movement.curLinearAcc * STEP * STEP) / 2.0f;
-			dir.setHP(m_movement.currPathH, m_movement.currPathP);
-			dir.normalize_safe();
 			m_movement.currP.mad(dir, vp);
 			m_movement.curLinearSpeed += m_movement.curLinearAcc * STEP;
 			clamp(m_movement.curLinearSpeed, 0.0f, 1000.0f);
@@ -408,7 +408,7 @@ void CHelicopter::UpdateCL()
 
 			return;
 	}
-	else
+	else if (PPhysicsShell())
 		PPhysicsShell()->SetTransform(XFORM(), mh_unspecified);
 
 	m_movement.Update();
