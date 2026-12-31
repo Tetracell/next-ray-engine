@@ -219,6 +219,9 @@ void draw_rect(Fvector2 LTp, Fvector2 RBp, Fvector2 LTt, Fvector2 RBt, u32 clr, 
 
 void CUIFrameLineWnd::DrawElements()
 {
+	if (!m_shader->inited())
+		return;
+
 	UIRender->SetShader(*m_shader);
 
 	Fvector2 ts;
