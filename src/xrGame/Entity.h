@@ -35,10 +35,11 @@ protected:
 	virtual CEntityConditionSimple* create_entity_condition(CEntityConditionSimple* ec);
 
 public:
-	IC float GetfHealth() const { return m_entity_condition->GetHealth(); }
+	IC float GetfHealth() const { return m_entity_condition ? m_entity_condition->GetHealth() : 0.f; }
 	IC float SetfHealth(float value)
 	{
-		m_entity_condition->SetHealth(value);
+		if (m_entity_condition)
+			m_entity_condition->SetHealth(value);
 		return value;
 	}
 
@@ -89,9 +90,9 @@ public:
 
 	//	virtual float			g_Health			()const	{ return GetfHealth();}
 	/*	virtual*/
-	IC float GetMaxHealth() const { return m_entity_condition->max_health(); }
+	IC float GetMaxHealth() const { return m_entity_condition ? m_entity_condition->max_health() : 1.f; }
 	/*	virtual*/
-	IC void SetMaxHealth(float v) { m_entity_condition->max_health() = v; }
+	IC void SetMaxHealth(float v) { if (m_entity_condition) m_entity_condition->max_health() = v; }
 
 	virtual float GetGlowing();			//--DSR-- SilencerOverheat
 	virtual float GetHotness();			//--DSR-- HeatVision

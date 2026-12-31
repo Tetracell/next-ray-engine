@@ -636,7 +636,10 @@ void CAgentEnemyManager::assign_wounded()
 void CAgentEnemyManager::distribute_enemies()
 {
 	if (!object().member().combat_mask())
+	{
+		m_enemies.clear();
 		return;
+	}
 
 	fill_enemies();
 
@@ -686,6 +689,15 @@ void CAgentEnemyManager::remove_links(CObject* object)
 			wounded_predicate(object)
 		),
 		m_wounded.end()
+	);
+
+	m_enemies.erase(
+		std::remove_if(
+			m_enemies.begin(),
+			m_enemies.end(),
+			[object](const CMemberEnemy& enemy) { return enemy.m_object == object; }
+		),
+		m_enemies.end()
 	);
 }
 
