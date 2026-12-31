@@ -46,6 +46,11 @@
 #include "../../stalker_animation_names.h"
 #include "../../agent_corpse_manager.h"
 #include "../../CharacterPhysicsSupport.h"
+#include "../../level.h"
+#include "../../seniority_hierarchy_holder.h"
+#include "../../team_hierarchy_holder.h"
+#include "../../squad_hierarchy_holder.h"
+#include "../../group_hierarchy_holder.h"
 #include "../../stalker_planner.h"
 #include "../../stalker_decision_space.h"
 #include "../../script_game_object.h"
@@ -163,7 +168,9 @@ void CAI_Stalker::g_fireParams(const CHudItem* pHudItem, Fvector& P, Fvector& D)
 		{
 			update_throw_params();
 			P = m_throw_position;
-			D = Fvector().set(m_throw_velocity).normalize();
+			D = _valid(m_throw_velocity) ? Fvector().set(m_throw_velocity).normalize_safe() : Fvector().set(0.f, 0.f, 0.f);
+			if (!_valid(D) || fis_zero(D.square_magnitude()))
+				D = eye_matrix.k;
 			VERIFY(!fis_zero(D.square_magnitude()));
 			return;
 		}
@@ -916,6 +923,9 @@ void CAI_Stalker::update_range_fov(float& new_range, float& new_fov, float start
 
 Fvector CAI_Stalker::known_enemy_position(const CEntityAlive* enemy) const
 {
+	if (!enemy)
+		return (Position());
+
 	if (memory().visual().visible_now(enemy))
 		return (enemy->Position());
 
@@ -1065,10 +1075,11 @@ void CAI_Stalker::wounded(bool value)
 
 	character_physics_support()->movement()->DestroyCharacter();
 
-	if (!agent_manager().member().registered_in_combat(this))
+	CAgentManager* mgr = Level().seniority_holder().team(g_Team()).squad(g_Squad()).group(g_Group()).get_agent_manager();
+	if (!mgr || !mgr->member().registered_in_combat(this))
 		return;
 
-	agent_manager().member().unregister_in_combat(this);
+	mgr->member().unregister_in_combat(this);
 }
 
 bool CAI_Stalker::wounded(const CRestrictedObject* object) const
@@ -1256,11 +1267,23 @@ void CAI_Stalker::update_throw_params()
 	float const max_distance = distances[g_SingleGameDifficulty];
 
 	// computing velocity with minimum magnitude
-	m_throw_velocity.sub(m_throw_target_position, m_throw_position);
-
-	if (m_throw_velocity.magnitude() > max_distance)
+	if (!_valid(m_throw_target_position) || !_valid(m_throw_position))
 	{
 		m_throw_enabled = false;
+		m_throw_velocity.set(Direction());
+#ifdef DEBUG
+		m_throw_picks.clear	();
+#endif // DEBUG
+		return;
+	}
+
+	m_throw_velocity.sub(m_throw_target_position, m_throw_position);
+
+	const float dist = m_throw_velocity.magnitude();
+	if (!_valid(dist) || dist < EPS_L || dist > max_distance)
+	{
+		m_throw_enabled = false;
+		m_throw_velocity.set(Direction());
 
 #ifdef DEBUG
 		m_throw_picks.clear	();
@@ -1269,6 +1292,12 @@ void CAI_Stalker::update_throw_params()
 	}
 
 	float time = ThrowMinVelTime(m_throw_velocity, physics_world()->Gravity());
+	if (!_valid(time) || time <= EPS_S)
+	{
+		m_throw_enabled = false;
+		m_throw_velocity.set(Direction());
+		return;
+	}
 	TransferenceToThrowVel(m_throw_velocity, time, physics_world()->Gravity());
 
 	check_throw_trajectory(time);
