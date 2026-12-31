@@ -15,6 +15,7 @@ namespace light_smap_keep
 	int ps_keep_dynamic = 1; // r4_light_smap_keep_dynamic: dynamic casters that are where and as they were drawn are kept too
 	float ps_keep_trees_refresh = 1.f; // r4_light_smap_keep_trees_refresh: seconds between redraws of such a map, 0 never
 	int ps_keep_overlay = 1; // r4_light_smap_keep_overlay: churning lamps keep their static casters, see entry::overlay
+	int ps_keep_grass = 0; // r4_light_smap_keep_grass: keep lamps that cast SSS grass shadows too (their grass shadow is then not drawn)
 	int ps_keep_mb = 512; // r4_light_smap_keep_mb: all kept maps together (was 128: full in busy places like the Bar)
 
 	struct entry
@@ -634,7 +635,8 @@ void CRender::render_lights(light_Package& LP)
 						L_spot_s.push_back(L);
 #ifdef USE_DX11
 						// Kept shadow map (light_smap_keep): the lamp's own texture, drawn only when something changed
-						const bool grass = Details && Details->dtFS && check_grass_shadow(L, ViewBase) && L->flags.bShadow && !decorative_light;
+						// dtSlots, not dtFS: dtFS is closed after load, so this was always false and kept lamps lost their grass shadows
+						const bool grass = !ps_keep_grass && Details && Details->dtSlots && check_grass_shadow(L, ViewBase) && L->flags.bShadow && !decorative_light;
 						bool keep_fresh = false;
 						if (light_smap_keep::entry* keep = light_smap_keep::get(L, decorative_light, bForward_Shadows, grass, keep_fresh))
 						{

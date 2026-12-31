@@ -15,6 +15,7 @@ All on by default, same image.
 | `r4_sun_parallel_cull` | 1 | sun cascades culled in parallel |
 | `r4_main_parallel_cull` | 1 on 12+ threads | main view culled in parallel |
 | `r4_light_smap_keep` | 1 | lamp shadows reused while nothing moves near the lamp |
+| `r4_light_smap_keep_grass` | 0 | 1 also keeps lamps that cast SSS grass shadows (faster, but those lamps lose their grass shadow) |
 | `r4_lights_parallel_query` | 1 | lamps found in parallel |
 | `r4_smap_order` | 2 | shadow map draw order |
 | `r4_cbuffer_skip_unchanged` | 1 | constant buffers uploaded only when changed |
