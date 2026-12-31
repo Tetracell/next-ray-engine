@@ -55,14 +55,14 @@ static BOOL bException = FALSE;
 #endif
 #endif // USE_BUG_TRAP
 
+#include <atomic>
 #include <new.h> // for _set_new_mode
 #include <signal.h> // for signals
 
-#ifdef NO_BUG_TRAP //DEBUG
+#ifdef NO_BUG_TRAP
 # define USE_OWN_ERROR_MESSAGE_WINDOW
-#else
-# define USE_OWN_MINI_DUMP
-#endif //-NO_BUG_TRAP //DEBUG
+#endif
+#define USE_OWN_MINI_DUMP
 
 XRCORE_API xrDebug Debug;
 
@@ -244,6 +244,10 @@ void xrDebug::do_exit(const std::string& message)
 	TerminateProcess(GetCurrentProcess(), 1);
 }
 
+#ifdef USE_OWN_MINI_DUMP
+void save_mini_dump(_EXCEPTION_POINTERS* pExceptionInfo);
+#endif
+
 #ifdef NO_BUG_TRAP
 //AVO: simplified function
 // The fatal error being reported (xrDebug::backend's text), for an exception while it's reported: the report names it
@@ -288,6 +292,21 @@ void xrDebug::backend(const char* expression, const char* description, const cha
 			buffer += xr_sprintf(buffer, sizeof(assertion_info) - u32(buffer - &assertion_info[0]),
 			                     "%sCrash report: %s%s", endline, report, endline);
 	}
+
+#ifdef USE_OWN_MINI_DUMP
+	CONTEXT context{};
+	RtlCaptureContext(&context);
+	EXCEPTION_RECORD record{};
+	record.ExceptionCode = 0xC0000420; // STATUS_ASSERTION_FAILURE
+	record.ExceptionFlags = EXCEPTION_NONCONTINUABLE;
+#if defined(_M_AMD64)
+	record.ExceptionAddress = reinterpret_cast<PVOID>(context.Rip);
+#elif defined(_M_IX86)
+	record.ExceptionAddress = reinterpret_cast<PVOID>(context.Eip);
+#endif
+	EXCEPTION_POINTERS exception_info{ &record, &context };
+	save_mini_dump(&exception_info);
+#endif
 
     if (IsDebuggerPresent())
         DebugBreak();
@@ -678,6 +697,10 @@ typedef BOOL (WINAPI* MINIDUMPWRITEDUMP)(HANDLE hProcess, DWORD dwPid, HANDLE hF
 
 void save_mini_dump (_EXCEPTION_POINTERS* pExceptionInfo)
 {
+    static std::atomic_flag writing = ATOMIC_FLAG_INIT;
+    if (writing.test_and_set(std::memory_order_acquire))
+        return;
+
     // firstly see if dbghelp.dll is around and has the function we need
 // look next to the EXE first, as the one in System32 might be old
     // (e.g. Windows 2000)
@@ -701,6 +724,7 @@ void save_mini_dump (_EXCEPTION_POINTERS* pExceptionInfo)
     }
 
     LPCTSTR szResult = NULL;
+    string_path szScratch;
 
     if (hDll)
     {
@@ -708,7 +732,6 @@ void save_mini_dump (_EXCEPTION_POINTERS* pExceptionInfo)
         if (pDump)
         {
             string_path szDumpPath;
-            string_path szScratch;
             string64 t_stemp;
 
             timestamp (t_stemp);
@@ -780,6 +803,18 @@ void save_mini_dump (_EXCEPTION_POINTERS* pExceptionInfo)
     {
         szResult = "DBGHELP.DLL not found";
     }
+
+    if (szResult)
+    {
+        OutputDebugStringA("[MiniDump] ");
+        OutputDebugStringA(szResult);
+        OutputDebugStringA("\n");
+    }
+
+    if (hDll)
+        FreeLibrary(hDll);
+
+    writing.clear(std::memory_order_release);
 }
 #endif //-USE_OWN_MINI_DUMP
 
