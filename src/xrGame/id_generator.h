@@ -111,7 +111,7 @@ public:
 		return (tfGetFromBlock(*I, tValueID));
 	}
 
-	IC void vfFreeID(VALUE_ID tValueID, TIME_ID tTimeID)
+	IC void vfFreeID(VALUE_ID tValueID, TIME_ID tTimeID, bool update_time = true)
 	{
 		BLOCK_ID l_tBlockID = tfGetBlockByValue(tValueID);
 		SID_Block& l_tID_Block = m_tppBlocks[l_tBlockID];
@@ -129,6 +129,13 @@ public:
 		VERIFY					(l_tpBlockID == l_tID_Block.m_tpIDs + l_tID_Block.m_tCount);
 #endif
 		l_tID_Block.m_tpIDs[l_tID_Block.m_tCount++] = TYPE_ID((tValueID - tMinValue) % tBlockSize);
-		l_tID_Block.m_tTimeID = tTimeID;
+		if (update_time)
+			l_tID_Block.m_tTimeID = tTimeID;
+	}
+
+	// Return an id without touching its block's free time, for scratch ids that were never registered.
+	IC void vfFreeID_PreserveTime(VALUE_ID tValueID)
+	{
+		vfFreeID(tValueID, tStartTime, false);
 	}
 };

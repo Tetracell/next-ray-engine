@@ -185,6 +185,13 @@ public:
 		return (m_tID_Generator.vfFreeID(ID, time));
 	}
 
+	// For a never-registered scratch id handed straight back for Process_spawn to reclaim:
+	// leaves the block's destroy timestamp alone, so freshly freed ids in that block aren't reused too early.
+	IC void FreeID_PreserveTime(u16 ID)
+	{
+		return (m_tID_Generator.vfFreeID_PreserveTime(ID));
+	}
+
 	IC u32 free_id_count() const
 	{
 		return (m_tID_Generator.free_count());
