@@ -673,19 +673,20 @@ bool CUIWindow::OnKeyboardHold(int dik)
 
 void CUIWindow::SetKeyboardCapture(CUIWindow* pChildWindow, bool capture_status)
 {
-	if (NULL != GetParent())
-		GetParent()->SetKeyboardCapture(this, capture_status);
-
-	if (capture_status)
+	if (!capture_status)
 	{
-		//оповестить дочернее окно о потере фокуса клавиатуры
-		if (NULL != m_pKeyboardCapturer)
-			m_pKeyboardCapturer->SendMessage(this, WINDOW_KEYBOARD_CAPTURE_LOST);
-
-		m_pKeyboardCapturer = pChildWindow;
+		ReleaseKeyboardCaptureFrom(pChildWindow);
+		return;
 	}
-	else
-		m_pKeyboardCapturer = NULL;
+
+	if (NULL != GetParent())
+		GetParent()->SetKeyboardCapture(this, true);
+
+	// Notify the previous child that it has lost keyboard capture.
+	if (NULL != m_pKeyboardCapturer)
+		m_pKeyboardCapturer->SendMessage(this, WINDOW_KEYBOARD_CAPTURE_LOST);
+
+	m_pKeyboardCapturer = pChildWindow;
 }
 
 
