@@ -263,7 +263,8 @@ bool function_name(u64 address, char* out, u32 size)
 		const u32 rva = u32(address - u64(exe));
 		if (const symbols::entry* s = s_symbols.find(rva))
 		{
-			xr_strcpy(out, size, s->name);
+			// A long C++ name (templates) is cut short: strcpy_s aborts the game on it
+			strncpy_s(out, size, s->name, _TRUNCATE);
 			return true;
 		}
 		xr_sprintf(out, size, "exe+0x%x", rva);

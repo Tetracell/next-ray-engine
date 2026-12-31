@@ -52,6 +52,7 @@ CDialogHolder::~CDialogHolder()
 }
 
 #include "player_hud.h"
+#include "lua_sampler.h"
 
 void CDialogHolder::StartMenu(CUIDialogWnd* pDialog, bool bDoHideIndicators)
 {
@@ -263,16 +264,23 @@ void CDialogHolder::OnFrame()
 	PROF_EVENT("CDialogHolder::OnFrame", PROF_CAT(UI));
 	m_b_in_update = true;
 	CUIDialogWnd* wnd = TopInputReceiver();
+	// stat_lua_sample: each dialog's update by its window's name
+	auto update = [](CUIWindow* w)
+	{
+		const shared_str& name = w->WindowName();
+		lua_sampler::scoped_update sampled(lua_sampler::ui, name.size() ? name.c_str() : "[unnamed window]");
+		w->Update();
+	};
 	if (wnd && wnd->IsEnabled())
 	{
-		wnd->Update();
+		update(wnd);
 	}
 	//else
 	{
 		xr_vector<dlgItem>::iterator it = m_dialogsToRender.begin();
 		for (; it != m_dialogsToRender.end(); ++it)
 			if ((*it).enabled && (*it).wnd && (*it).wnd->IsEnabled())
-				(*it).wnd->Update();
+				update((*it).wnd);
 	}
 
 	m_b_in_update = false;
