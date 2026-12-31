@@ -72,43 +72,66 @@ CSoundRender_CoreA::~CSoundRender_CoreA()
 
 void CSoundRender_CoreA::DestroyEffect()
 {
-	if (m_is_supported)
+	if (pContext && alcGetCurrentContext() == pContext)
 	{
-		alDeleteEffects(1, &effect);
-		if (alIsAuxiliaryEffectSlot(slot))
+		if (slot && alIsAuxiliaryEffectSlot && alDeleteAuxiliaryEffectSlots && alIsAuxiliaryEffectSlot(slot))
 			alDeleteAuxiliaryEffectSlots(1, &slot);
+		if (effect && alIsEffect && alDeleteEffects && alIsEffect(effect))
+			alDeleteEffects(1, &effect);
 	}
+	slot = 0;
+	effect = 0;
+	m_is_supported = false;
 }
 
 void CSoundRender_CoreA::LoadEffect()
 {
-	alGenEffects(1, &effect);
+	DestroyEffect();
 
-	load_reverb(effect, &reverbs[0]);
-
-	// Check if an error occured, and clean up if so.
-	ALenum err = alGetError();
-
-	if (psSoundFlags.test(ss_EFX))
-	{
-		if (err == AL_NO_ERROR)
-		{
-			Msg("SOUND: OpenAL: EFX supported");
-			m_is_supported = true;
-			alGenAuxiliaryEffectSlots(1, &slot);
-		}
-		else
-		{
-			Msg("SOUND: OpenAL: Failed to init EFX: %s", alGetString(err));
-			if (alIsEffect(effect))
-				alDeleteEffects(1, &effect);
-		}
-	}
-	else
+	if (!psSoundFlags.test(ss_EFX))
 	{
 		Msg("SOUND: OpenAL: EFX disabled");
-		m_is_supported = false;
+		return;
 	}
+
+	if (!pDevice || !pContext || alcGetCurrentContext() != pContext ||
+		!alcIsExtensionPresent(pDevice, "ALC_EXT_EFX") ||
+		!alGenEffects || !alDeleteEffects || !alIsEffect ||
+		!alEffecti || !alEffectf || !alEffectfv ||
+		!alGenAuxiliaryEffectSlots || !alDeleteAuxiliaryEffectSlots || !alIsAuxiliaryEffectSlot ||
+		!alAuxiliaryEffectSlotf || !alAuxiliaryEffectSloti)
+	{
+		Msg("SOUND: OpenAL: EFX unavailable");
+		return;
+	}
+
+	alGetError();
+	alGenEffects(1, &effect);
+	const ALenum effectError = alGetError();
+	if (effectError != AL_NO_ERROR || effect == 0)
+	{
+		Msg("! SOUND: OpenAL: Failed to create EFX effect (error=0x%04x)", effectError);
+		DestroyEffect();
+		return;
+	}
+
+	if (!load_reverb(effect, &reverbs[0]))
+	{
+		DestroyEffect();
+		return;
+	}
+
+	alGenAuxiliaryEffectSlots(1, &slot);
+	const ALenum slotError = alGetError();
+	if (slotError != AL_NO_ERROR || slot == 0)
+	{
+		Msg("! SOUND: OpenAL: Failed to create EFX slot (error=0x%04x)", slotError);
+		DestroyEffect();
+		return;
+	}
+
+	Msg("SOUND: OpenAL: EFX supported");
+	m_is_supported = true;
 }
 
 // load_reverb loads the given initial reverb properties into the given OpenAL
@@ -162,6 +185,9 @@ int CSoundRender_CoreA::load_reverb(ALuint effect_, const EFXEAXREVERBPROPERTIES
 
 void CSoundRender_CoreA::commit()
 {
+	if (!m_is_supported || !slot || !effect || !alAuxiliaryEffectSlotf || !alAuxiliaryEffectSloti)
+		return;
+
 	// Tell the effect slot to use the loaded effect object. Note that this
 	// effectively copies the effect properties. You can modify or delete the
 	// effect object afterward without affecting the effect slot.
@@ -172,6 +198,9 @@ void CSoundRender_CoreA::commit()
 
 void CSoundRender_CoreA::set_listener(const CSoundRender_Environment& env)
 {
+	if (!m_is_supported || !effect || !alEffectf || !alEffecti)
+		return;
+
     // Reverb overwrite
     if (reverb_overwrite) {
 		A_CHK(alEffectf(effect, AL_EAXREVERB_DENSITY, psReverbDensity));
@@ -232,29 +261,34 @@ void CSoundRender_CoreA::set_listener(const CSoundRender_Environment& env)
 
 void CSoundRender_CoreA::get_listener(CSoundRender_Environment& env)
 {
+	if (!m_is_supported || !effect || !alGetEffectf || !alGetEffectfv || !alGetEffecti)
+		return;
+
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_DENSITY, &env.Density));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_DIFFUSION, &env.EnvironmentDiffusion));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_GAIN, &env.Room));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_GAINHF, &env.RoomHF));
-	A_CHK(alGetEffectf(effect, AL_EAXREVERB_GAINHF, &env.RoomLF));
+	A_CHK(alGetEffectf(effect, AL_EAXREVERB_GAINLF, &env.RoomLF));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_DECAY_TIME, &env.DecayTime));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_DECAY_HFRATIO, &env.DecayHFRatio));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_DECAY_LFRATIO, &env.DecayLFRatio));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_REFLECTIONS_GAIN, &env.Reflections));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_REFLECTIONS_DELAY, &env.ReflectionsDelay));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_LATE_REVERB_GAIN, &env.Reverb));
-	A_CHK(alGetEffectf(effect, AL_EAXREVERB_REFLECTIONS_PAN, env.ReflectionsPan));
+	A_CHK(alGetEffectfv(effect, AL_EAXREVERB_REFLECTIONS_PAN, env.ReflectionsPan));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_LATE_REVERB_DELAY, &env.ReverbDelay));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_ECHO_TIME, &env.EchoTime));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_ECHO_DEPTH, &env.EchoDepth));
-	A_CHK(alGetEffectf(effect, AL_EAXREVERB_LATE_REVERB_PAN, env.ReverbPan));
+	A_CHK(alGetEffectfv(effect, AL_EAXREVERB_LATE_REVERB_PAN, env.ReverbPan));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_MODULATION_TIME, &env.ModulationTime));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_MODULATION_DEPTH, &env.ModulationDepth));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_AIR_ABSORPTION_GAINHF, &env.AirAbsorptionHF));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_HFREFERENCE, &env.HFReference));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_LFREFERENCE, &env.LFReference));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_ROOM_ROLLOFF_FACTOR, &env.RoomRolloffFactor));
-	A_CHK(alEffecti(effect, AL_EAXREVERB_DECAY_HFLIMIT, (ALint)env.DecayHFLimit));
+	ALint decayHFLimit = AL_EAXREVERB_DEFAULT_DECAY_HFLIMIT;
+	A_CHK(alGetEffecti(effect, AL_EAXREVERB_DECAY_HFLIMIT, &decayHFLimit));
+	env.DecayHFLimit = decayHFLimit;
 }
 
 void  CSoundRender_CoreA::_restart()
@@ -505,6 +539,7 @@ void CSoundRender_CoreA::_initialize(int stage)
 	LOAD_PROC(LPALGETEFFECTI, alGetEffecti);
 	LOAD_PROC(LPALGETEFFECTIV, alGetEffectiv);
 	LOAD_PROC(LPALGETEFFECTF, alGetEffectf);
+	LOAD_PROC(LPALGETEFFECTFV, alGetEffectfv);
 
 	// Auxiliary effect slot object functions
 	LOAD_PROC(LPALGENAUXILIARYEFFECTSLOTS, alGenAuxiliaryEffectSlots);
@@ -594,6 +629,8 @@ void CSoundRender_CoreA::_clear()
 	}
 	s_targets.clear();
 	s_targets_defer.clear();
+
+	DestroyEffect();
 
 	if (pContext)
 	{

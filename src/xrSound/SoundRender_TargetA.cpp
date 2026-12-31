@@ -90,14 +90,10 @@ void CSoundRender_TargetA::render()
 		fill_block(pBuffers[buf_idx]);
 
 	A_CHK(alSourceQueueBuffers(pSource, sdef_target_count, pBuffers));
-	if (Slot != u32(-1) && !m_pEmitter->bIntro)
+	if (Slot != u32(-1))
 	{
-		A_CHK(alSource3i(pSource, AL_AUXILIARY_SEND_FILTER, Slot, 0, AL_FILTER_NULL));
-	}
-	// demonized: explicitly disable effects by sending sounds to null slot, ie. not sending
-	else
-	{
-		A_CHK(alSource3i(pSource, AL_AUXILIARY_SEND_FILTER, AL_EFFECTSLOT_NULL, 0, NULL));
+		const ALint sendSlot = m_pEmitter->bIntro ? AL_EFFECTSLOT_NULL : static_cast<ALint>(Slot);
+		A_CHK(alSource3i(pSource, AL_AUXILIARY_SEND_FILTER, sendSlot, 0, AL_FILTER_NULL));
 	}
 	A_CHK(alSourcePlay(pSource));
 
