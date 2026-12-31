@@ -151,6 +151,7 @@ private:
 #endif
 #if defined(USE_DX11)
 	void SelectAdapterAndOutput(HMONITOR hTargetMonitor);
+	bool ResizeFullscreenBuffers(const char* caller);
 #endif
 	bool m_move_window;
 };

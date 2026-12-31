@@ -245,11 +245,23 @@ void SLWrapper::SL_DLSS_Evaluate()
     
     // Inform SL that DLSS should be injected at this point for the specific viewport
     const sl::BaseStructure* dlssinputs[] = { &m_viewport };
+    m_bDlssViewportUsed = true;
     if (SL_FAILED(result, slEvaluateFeature(sl::kFeatureDLSS, *Device.PCL_currentFrame, dlssinputs, _countof(dlssinputs), HW.pContext)))
     {
         Msg("! NV Streamline : Failed the DLSS evaluation [ %s ]", sl::getResultAsStr(result));
         return;
     }
+}
+
+void SLWrapper::SL_FreeViewportResources()
+{
+    if (!m_SLInit || !m_bDlssViewportUsed)
+        return;
+
+    if (SL_FAILED(result, slFreeResources(sl::kFeatureDLSS, m_viewport)))
+        Msg("! NV Streamline : Failed to release DLSS viewport [ %s ]", sl::getResultAsStr(result));
+    else
+        m_bDlssViewportUsed = false;
 }
 
 void SLWrapper::SL_Shutdown()
@@ -268,6 +280,7 @@ void SLWrapper::SL_Shutdown()
     }
 
     m_SLInit = false;
+    m_bDlssViewportUsed = false;
 }
 
 SLWrapper::~SLWrapper()

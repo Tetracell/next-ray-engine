@@ -12,6 +12,7 @@ class SLWrapper
         
         void SL_DLSS_Init();
         void SL_DLSS_Evaluate();
+        void SL_FreeViewportResources();
         
         void SL_Shutdown();
 
@@ -66,6 +67,7 @@ class SLWrapper
     
         bool m_SLInit = false;
         bool m_bDlssInit = false;
+        bool m_bDlssViewportUsed = false;
         bool m_bReflexInit = false;
 
 };

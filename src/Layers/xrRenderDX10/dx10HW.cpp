@@ -20,6 +20,11 @@
 #include "StateManager\dx10SamplerStateCache.h"
 #include "StateManager\dx10StateCache.h"
 
+#if defined(USE_DX11) && (defined(XRRENDER_R4_EXPORTS) || defined(STATIC_RENDERER_R4))
+#include "../xrRenderPC_R4/FSR3Wrapper.h"
+#include "../xrRenderPC_R4/NGXWrapper.h"
+#endif
+
 #ifndef _EDITOR
 void fill_vid_mode_list(CHW* _hw);
 void free_vid_mode_list();
@@ -564,12 +569,12 @@ void CHW::CreateDevice(HWND hwnd, bool move_window)
         create_device_flags |= D3D11_CREATE_DEVICE_DEBUG;
     }
 
-    // create device
-    ID3D11Device* device;
-    ID3D11DeviceContext* context;
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* context = nullptr;
+    IDXGIAdapter* createAdapter = (Caps.bForceGPU_REF && !m_bUsePerfhud) ? nullptr : m_pAdapter;
     R_CHK(D3D11CreateDevice(
-        nullptr,
-        D3D_DRIVER_TYPE_HARDWARE,
+        createAdapter,
+        createAdapter ? D3D_DRIVER_TYPE_UNKNOWN : m_DriverType,
         nullptr,
         create_device_flags,
         pFeatureLevels,
@@ -1083,7 +1088,7 @@ void CHW::selectResolution(u32& dwWidth, u32& dwHeight, BOOL bWindowed)
         string64 buff;
         xr_sprintf(buff, sizeof(buff), "%dx%d", psCurrentVidMode[0], psCurrentVidMode[1]);
 
-		if (_ParseItem(buff, vid_mode_token) == u32(-1)) //not found
+		if (vid_mode_token[0].name && _ParseItem(buff, vid_mode_token) == u32(-1)) // not found
         {
 			//select safe
             xr_sprintf(buff, sizeof(buff), "vid_mode %s", vid_mode_token[0].name);
@@ -1154,11 +1159,15 @@ DXGI_RATIONAL CHW::selectRefresh(u32 dwWidth, u32 dwHeight, DXGI_FORMAT fmt)
 	UINT flags = 0;
 
     // Get the number of display modes available
-    m_pOutput->GetDisplayModeList(format, flags, &num, 0);
+    if (FAILED(m_pOutput->GetDisplayModeList(format, flags, &num, nullptr)) || num == 0)
+    {
+        refresh_rate = 1.f / CurrentFreq;
+        return res;
+    }
 
-    // Get the list of display modes
     modes.resize(num);
-    m_pOutput->GetDisplayModeList(format, flags, &num, &modes.front());
+    if (FAILED(m_pOutput->GetDisplayModeList(format, flags, &num, modes.data())))
+        num = 0;
 
 	for (u32 i = 0; i < num; ++i)
 	{
@@ -1187,6 +1196,44 @@ extern bool use_reshade;
 extern bool init_reshade();
 extern void unregister_reshade();
 
+#ifdef USE_DX11
+bool CHW::ResizeFullscreenBuffers(const char* caller)
+{
+    pContext->OMSetRenderTargets(0, nullptr, nullptr);
+    _RELEASE(pBaseZB);
+    _RELEASE(pBaseRT);
+    pContext->Flush();
+
+#if defined(XRRENDER_R4_EXPORTS) || defined(STATIC_RENDERER_R4)
+    const bool restoreFsr = g_FSR3Wrapper.IsAvailable();
+    if (restoreFsr)
+        g_FSR3Wrapper.Destroy();
+    g_SLWrapper.SL_FreeViewportResources();
+#endif
+
+    const auto& cd = m_ChainDesc;
+    const HRESULT resize = m_pSwapChain->ResizeBuffers(
+        cd.BufferCount, cd.Width, cd.Height, cd.Format, SwapChainFlags());
+    m_FrameWaitOwed = false;
+
+    if (FAILED(resize))
+    {
+        const HRESULT removed = pDevice->GetDeviceRemovedReason();
+        Msg("! [CHW::%s] ResizeBuffers failed hr=0x%08x removed=0x%08x", caller, resize, removed);
+        if (FAILED(removed))
+            return false;
+        // DXGI kept the old buffers. Recover their views so rendering can continue.
+    }
+
+    UpdateViews();
+#if defined(XRRENDER_R4_EXPORTS) || defined(STATIC_RENDERER_R4)
+    if (restoreFsr)
+        g_FSR3Wrapper.InitFSR3();
+#endif
+    return true;
+}
+#endif
+
 void CHW::OnAppActivate()
 {
 #if defined(USE_DX11)
@@ -1201,28 +1248,12 @@ void CHW::OnAppActivate()
         m_pSwapChain->SetFullscreenState(TRUE, m_pOutput);
 
 #ifdef USE_DX11
-        if (!Core.ParamsData.test(ECoreParams::dxgi_old)) {
-            _SHOW_REF("refCount:pBaseZB", pBaseZB);
-            _RELEASE(pBaseZB);
-
-            _SHOW_REF("refCount:pBaseRT", pBaseRT);
-            _RELEASE(pBaseRT);
-        }
-
-        const auto& cd = m_ChainDesc;
-
-        m_pSwapChain->ResizeBuffers(
-            cd.BufferCount,
-            cd.Width,
-            cd.Height,
-            cd.Format,
-            SwapChainFlags());
-
-        UpdateViews();
+        if (!ResizeFullscreenBuffers("OnAppActivate"))
+            return;
 #endif
 
-		if (use_reshade)
-            init_reshade();
+        if (use_reshade)
+            use_reshade = init_reshade();
     }
 }
 
@@ -1242,24 +1273,7 @@ void CHW::OnAppDeactivate()
         m_pSwapChain->SetFullscreenState(FALSE, NULL);
 
 #ifdef USE_DX11
-        if (!Core.ParamsData.test(ECoreParams::dxgi_old)) {
-            _SHOW_REF("refCount:pBaseZB", pBaseZB);
-            _RELEASE(pBaseZB);
-
-            _SHOW_REF("refCount:pBaseRT", pBaseRT);
-            _RELEASE(pBaseRT);
-        }
-
-        const auto& cd = m_ChainDesc;
-
-        m_pSwapChain->ResizeBuffers(
-            cd.BufferCount,
-            cd.Width,
-            cd.Height,
-            cd.Format,
-            SwapChainFlags());
-
-        UpdateViews();
+        ResizeFullscreenBuffers("OnAppDeactivate");
 #endif
 
         ShowWindow(m_hWnd, SW_MINIMIZE);
@@ -1462,11 +1476,14 @@ void fill_vid_mode_list(CHW* _hw)
 	UINT flags = 0;
 
     // Get the number of display modes available
-	_hw->m_pOutput->GetDisplayModeList(format, flags, &num, 0);
-
-    // Get the list of display modes
-	modes.resize(num);
-	_hw->m_pOutput->GetDisplayModeList(format, flags, &num, &modes.front());
+    if (SUCCEEDED(_hw->m_pOutput->GetDisplayModeList(format, flags, &num, nullptr)) && num != 0)
+    {
+        modes.resize(num);
+        if (FAILED(_hw->m_pOutput->GetDisplayModeList(format, flags, &num, modes.data())))
+            num = 0;
+    }
+    else
+        num = 0;
 
 	for (u32 i = 0; i < num; ++i)
 	{
