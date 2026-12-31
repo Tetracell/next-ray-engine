@@ -636,7 +636,7 @@ void CRender::render_lights(light_Package& LP)
 #ifdef USE_DX11
 						// Kept shadow map (light_smap_keep): the lamp's own texture, drawn only when something changed
 						// dtSlots, not dtFS: dtFS is closed after load, so this was always false and kept lamps lost their grass shadows
-						const bool grass = !ps_keep_grass && Details && Details->dtSlots && check_grass_shadow(L, ViewBase) && L->flags.bShadow && !decorative_light;
+						const bool grass = !light_smap_keep::ps_keep_grass && Details && Details->dtSlots && check_grass_shadow(L, ViewBase) && L->flags.bShadow && !decorative_light;
 						bool keep_fresh = false;
 						if (light_smap_keep::entry* keep = light_smap_keep::get(L, decorative_light, bForward_Shadows, grass, keep_fresh))
 						{
