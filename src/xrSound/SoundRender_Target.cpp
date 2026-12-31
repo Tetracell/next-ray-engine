@@ -25,9 +25,9 @@ BOOL CSoundRender_Target::_initialize()
 
 void CSoundRender_Target::_destroy()
 {
+	dettach();
 	m_pEmitter = nullptr;
 	rendering = FALSE;
-	wave = 0;
 }
 
 void CSoundRender_Target::start(CSoundRender_Emitter* E)

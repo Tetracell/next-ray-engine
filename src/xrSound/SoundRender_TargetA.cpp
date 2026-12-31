@@ -13,6 +13,7 @@ CSoundRender_TargetA::CSoundRender_TargetA(): CSoundRender_Target()
 	cache_gain = 0.f;
 	cache_pitch = 1.f;
 	pSource = 0;
+	ZeroMemory(pBuffers, sizeof(pBuffers));
 	Slot = u32(-1);
 }
 
@@ -28,32 +29,42 @@ void CSoundRender_TargetA::SetSlot(ALuint NewSlot)
 BOOL CSoundRender_TargetA::_initialize()
 {
 	inherited::_initialize();
-	// initialize buffer
-	A_CHK(alGenBuffers (sdef_target_count, pBuffers));
-	alGenSources(1, &pSource);
-	ALenum error = alGetError();
-	if (AL_NO_ERROR == error)
+	alGetError();
+	alGenBuffers(sdef_target_count, pBuffers);
+	const ALenum bufferError = alGetError();
+	if (bufferError != AL_NO_ERROR)
 	{
-		A_CHK(alSourcei (pSource, AL_LOOPING, AL_FALSE));
-		A_CHK(alSourcef (pSource, AL_MIN_GAIN, 0.f));
-		A_CHK(alSourcef (pSource, AL_MAX_GAIN, 1.f));
-		A_CHK(alSourcef (pSource, AL_GAIN, cache_gain));
-		A_CHK(alSourcef (pSource, AL_PITCH, cache_pitch));
-		return TRUE;
-	}
-	else
-	{
-		Msg("! sound: OpenAL: Can't create source. Error: %s.", (LPCSTR)alGetString(error));
+		Msg("! sound: OpenAL: Can't create buffers. Error: %s.", (LPCSTR)alGetString(bufferError));
 		return FALSE;
 	}
+
+	alGenSources(1, &pSource);
+	const ALenum sourceError = alGetError();
+	if (sourceError != AL_NO_ERROR)
+	{
+		Msg("! sound: OpenAL: Can't create source. Error: %s.", (LPCSTR)alGetString(sourceError));
+		return FALSE;
+	}
+
+	A_CHK(alSourcei (pSource, AL_LOOPING, AL_FALSE));
+	A_CHK(alSourcef (pSource, AL_MIN_GAIN, 0.f));
+	A_CHK(alSourcef (pSource, AL_MAX_GAIN, 1.f));
+	A_CHK(alSourcef (pSource, AL_GAIN, cache_gain));
+	A_CHK(alSourcef (pSource, AL_PITCH, cache_pitch));
+	return TRUE;
 }
 
 void CSoundRender_TargetA::_destroy()
 {
-	// clean up target
-	if (alIsSource(pSource))
+	if (pSource != 0 && alIsSource(pSource))
 		alDeleteSources(1, &pSource);
-	A_CHK(alDeleteBuffers (sdef_target_count, pBuffers));
+	pSource = 0;
+	for (ALuint& buffer : pBuffers)
+	{
+		if (buffer != 0 && alIsBuffer(buffer))
+			alDeleteBuffers(1, &buffer);
+		buffer = 0;
+	}
 	inherited::_destroy();
 }
 

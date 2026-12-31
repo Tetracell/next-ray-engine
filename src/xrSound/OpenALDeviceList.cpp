@@ -69,75 +69,49 @@ ALDeviceList::~ALDeviceList()
 
 void ALDeviceList::Enumerate()
 {
-	int	ALmajor, ALminor, EFXmajor, EFXminor, index;
-
 	Msg("SOUND: OpenAL: enumerate devices...");
 
 	free_devices_token();
-
-	// have a set of vectors storing the device list, selection status, spec version #, and XRAM support status
-	// -- empty all the lists and reserve space for 10 devices
 	m_devices.clear();
+	m_defaultDeviceName[0] = '\0';
 
-	xr_vector<xr_string> DeviceNameList;
-	xr_vector<const char*> DeviceOALNameList;
-	auto list_audio_devices = [&DeviceNameList, &DeviceOALNameList](const ALCchar* devices)
+	auto add_device = [this](LPCSTR name, const ALCchar* specifier)
 	{
-		const ALCchar* device = devices, * next = devices + 1;
-		size_t len = 0;
+		ALCdevice* device = alcOpenDevice(specifier);
+		if (!device)
+			return;
 
-		while (device && *device != '\0' && next && *next != '\0')
+		ALCint major = 0, minor = 0, efxMajor = 0, efxMinor = 0;
+		alcGetIntegerv(device, ALC_MAJOR_VERSION, 1, &major);
+		alcGetIntegerv(device, ALC_MINOR_VERSION, 1, &minor);
+		if (alcIsExtensionPresent(device, "ALC_EXT_EFX"))
 		{
-			len = strlen(device);
-			xr_string cDevice = UTF8_to_CP1251(device);
-
-			// Strip "OpenAL Soft on " or similar prefix (e.g. "Generic Software on ")
-			size_t onPos = cDevice.find(" on ");
-			if (onPos != xr_string::npos)
-				cDevice = cDevice.substr(onPos + 4);
-
-			DeviceNameList.push_back(cDevice);
-			DeviceOALNameList.push_back(device);
-
-			device += (len + 1);
-			next += (len + 2);
+			alcGetIntegerv(device, ALC_EFX_MAJOR_VERSION, 1, &efxMajor);
+			alcGetIntegerv(device, ALC_EFX_MINOR_VERSION, 1, &efxMinor);
 		}
+
+		m_devices.emplace_back(name, specifier ? specifier : "", minor, major, efxMinor, efxMajor);
+		alcCloseDevice(device);
 	};
 
-	// Open default device
+	// The default entry has an empty specifier so opening it follows the system default.
+	add_device("Default Device", nullptr);
+	if (!m_devices.empty())
+		xr_strcpy(m_defaultDeviceName, m_devices.front().name);
 
-	DeviceNameList.push_back("Default Device");
-	DeviceOALNameList.push_back(alcGetString(nullptr, ALC_DEFAULT_DEVICE_SPECIFIER));
-
-	// grab function pointers for 1.0-API functions, and if successful proceed to enumerate all devices
 	if (alcIsExtensionPresent(nullptr, "ALC_ENUMERATE_ALL_EXT"))
 	{
-		list_audio_devices(alcGetString(nullptr, ALC_ALL_DEVICES_SPECIFIER));
-
-		xr_strcpy(m_defaultDeviceName, DeviceNameList[0].c_str());
-		Msg("SOUND: OpenAL: system  default SndDevice name is %s", m_defaultDeviceName);
-
-		if (DeviceNameList.size() > 1)
+		const ALCchar* devices = alcGetString(nullptr, ALC_ALL_DEVICES_SPECIFIER);
+		if (devices)
 		{
-			index = 0;
-			// go through device list (each device terminated with a single nullptr, list terminated with double nullptr)
-			for (size_t Iter = 0; Iter < DeviceOALNameList.size(); Iter++)
+			for (const ALCchar* device = devices; *device != '\0'; device += strlen(device) + 1)
 			{
-				const char* Device = DeviceOALNameList[Iter];
-				ALCdevice* device = alcOpenDevice(Device);
-				if (device)
-				{
-					if ((Device != nullptr) && xr_strlen(Device) > 0) {
-						alcGetIntegerv(device, ALC_MAJOR_VERSION, sizeof(int), &ALmajor);
-						alcGetIntegerv(device, ALC_MINOR_VERSION, sizeof(int), &ALminor);
-						alcGetIntegerv(device, ALC_EFX_MAJOR_VERSION, sizeof(int), &EFXmajor);
-						alcGetIntegerv(device, ALC_EFX_MINOR_VERSION, sizeof(int), &EFXminor);
+				xr_string name = UTF8_to_CP1251(device);
+				const size_t onPos = name.find(" on ");
+				if (onPos != xr_string::npos)
+					name = name.substr(onPos + 4);
 
-						m_devices.push_back(ALDeviceDesc(DeviceNameList[Iter].c_str(), Device, ALminor, ALmajor, EFXminor, EFXmajor));
-						++index;
-					}
-					alcCloseDevice(device);
-				}
+				add_device(name.c_str(), device);
 			}
 		}
 	}
@@ -161,6 +135,7 @@ void ALDeviceList::Enumerate()
 
 	for (u32 j = 0; j < GetNumDevices(); j++)
 	{
+		int ALmajor, ALminor, EFXmajor, EFXminor;
 		GetDeviceVersion(j, &ALmajor, &ALminor, &EFXmajor, &EFXminor);
 		// Assume EFX by default, we only care about the spec version.
 		Msg("%d. %s, Spec Version %d.%d, EFX Spec Version %d.%d",
@@ -191,6 +166,12 @@ const ALDeviceDesc* ALDeviceList::GetDeviceDescByName(LPCSTR name)
 
 void ALDeviceList::SelectBestDevice()
 {
+	if (GetNumDevices() == 0)
+	{
+		Msg("SOUND: Can't select device. List empty");
+		return;
+	}
+
 	int best_majorVersion = -1;
 	int best_minorVersion = -1;
 	int ALmajorVersion;
@@ -218,15 +199,11 @@ void ALDeviceList::SelectBestDevice()
 		}
 		if (best_device_name.empty())
 		{
-			R_ASSERT(GetNumDevices() != 0);
 			best_device_name = GetDeviceName(0); //first
 		}
 		snd_device_name = best_device_name;
 	}
-	if (GetNumDevices() == 0)
-		Msg("SOUND: Can't select device. List empty");
-	else
-		Msg("SOUND: Selected device is %s", snd_device_name.c_str());
+	Msg("SOUND: Selected device is %s", snd_device_name.c_str());
 }
 
 void ALDeviceList::GetDeviceVersion(u32 index, int* ALmajor, int* ALminor, int* EFXmajor, int* EFXminor)

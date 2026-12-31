@@ -277,7 +277,8 @@ void CSoundRender_CoreA::refresh_devices()
 	if (!pDeviceDesc)
     {
         Msg("! SOUND: Current device not found after refresh: %s. Switching to default", snd_device_name.c_str());
-		switch_device(pDeviceList->GetDefaultDeviceName());
+		const char* defaultName = pDeviceList->GetDefaultDeviceName();
+		switch_device(*defaultName ? defaultName : pDeviceList->GetDeviceName(0));
     }
 }
 
@@ -286,11 +287,17 @@ void CSoundRender_CoreA::default_device_changed()
     if (!pDeviceList)
         return;
 
-    if (pDeviceList->GetNumDevices() == 0)
+    pDeviceList->Enumerate();
+    if (pDeviceList->GetNumDevices() == 0 || !*pDeviceList->GetDefaultDeviceName())
         return;
 
     if (_stricmp(snd_device_name.c_str(), pDeviceList->GetDefaultDeviceName()) == 0)
     {
+        const ALCchar* current = pDevice ? alcGetString(pDevice, ALC_ALL_DEVICES_SPECIFIER) : nullptr;
+        const ALCchar* newDefault = alcGetString(nullptr, ALC_DEFAULT_ALL_DEVICES_SPECIFIER);
+        if (current && newDefault && *newDefault && strcmp(current, newDefault) == 0)
+            return;
+
         Msg("SOUND: Default device changed, switching to new default device");
         switch_device(pDeviceList->GetDefaultDeviceName());
     }
@@ -298,7 +305,7 @@ void CSoundRender_CoreA::default_device_changed()
 
 void CSoundRender_CoreA::switch_device(LPCSTR device_name)
 {
-	if (!pDevice || !pContext)
+	if (!pDevice || !pContext || !device_name || !*device_name)
 		return;
 
 	if (!pDeviceList)
@@ -314,7 +321,7 @@ void CSoundRender_CoreA::switch_device(LPCSTR device_name)
 	const ALDeviceDesc& deviceDesc = *pDeviceDesc;
 	Msg("SOUND: Attempting to open device: name='%s', name_al='%s'", deviceDesc.name, deviceDesc.name_al);
 
-	ALCdevice* newDevice = alcOpenDevice(deviceDesc.name_al);
+	ALCdevice* newDevice = alcOpenDevice(*deviceDesc.name_al ? deviceDesc.name_al : nullptr);
 	if (!newDevice)
 	{
 		Msg("! SOUND: Failed to open device: %s", deviceDesc.name);
@@ -331,37 +338,66 @@ void CSoundRender_CoreA::switch_device(LPCSTR device_name)
 
 	bReady = false;
 	pause_emitters(true);
+	s_targets_defer.clear();
 
-	for (u32 it = 0; it < s_targets.size(); it++)
-	{
-		CSoundRender_TargetA* AlTarget = (CSoundRender_TargetA*)s_targets[it];
-		AlTarget->_destroy();
-	}
+	ALfloat masterGain = 1.f;
+	alGetListenerf(AL_GAIN, &masterGain);
 
+	for (CSoundRender_Target* target : s_targets)
+		target->_destroy();
 	DestroyEffect();
 
-	ALCdevice* oldDevice = pDevice;
-	ALCcontext* oldContext = pContext;
-
-	pDevice = newDevice;
-	pContext = newContext;
-	snd_device_name = deviceDesc.name;
-
-	alcMakeContextCurrent(pContext);
-	alcDestroyContext(oldContext);
-	alcCloseDevice(oldDevice);
-
-	for (u32 it = 0; it < s_targets.size(); it++)
+	const bool switched = alcMakeContextCurrent(newContext) == ALC_TRUE;
+	bool contextReady = switched;
+	if (switched)
 	{
-		CSoundRender_TargetA* AlTarget = (CSoundRender_TargetA*)s_targets[it];
-		AlTarget->_initialize();
+		alcDestroyContext(pContext);
+		alcCloseDevice(pDevice);
+		pDevice = newDevice;
+		pContext = newContext;
+		snd_device_name = deviceDesc.name;
+
+		A_CHK(alListener3f(AL_POSITION, Listener.position.x, Listener.position.y, -Listener.position.z));
+		A_CHK(alListener3f(AL_VELOCITY, Listener.prevVelocity.x, Listener.prevVelocity.y, -Listener.prevVelocity.z));
+		A_CHK(alListenerfv(AL_ORIENTATION, &Listener.orientation[0].x));
+		A_CHK(alListenerf(AL_GAIN, masterGain));
+	}
+	else
+	{
+		Msg("! SOUND: Failed to activate context for device: %s", deviceDesc.name);
+		alcDestroyContext(newContext);
+		alcCloseDevice(newDevice);
+		contextReady = alcGetCurrentContext() == pContext || alcMakeContextCurrent(pContext) == ALC_TRUE;
 	}
 
-	LoadEffect();
+	if (contextReady)
+	{
+		for (auto it = s_targets.begin(); it != s_targets.end(); )
+		{
+			CSoundRender_Target* target = *it;
+			target->priority = -1.f;
+			if (target->_initialize())
+				++it;
+			else
+			{
+				target->_destroy();
+				xr_delete(target);
+				it = s_targets.erase(it);
+			}
+		}
 
-	restart_emitters();
+		LoadEffect();
+		restart_emitters();
+		bReady = true;
+	}
+	else
+	{
+		Msg("! SOUND: Failed to restore the previous OpenAL context");
+	}
+
 	pause_emitters(false);
-	bReady = true;
+	if (!switched)
+		return;
 
 	Msg("SOUND: Switched to device: %s", deviceDesc.name);
 }
@@ -380,6 +416,9 @@ void CSoundRender_CoreA::_initialize(int stage)
 		return;
 	}
 
+	if (!pDeviceList || pDeviceList->GetNumDevices() == 0)
+		return;
+
 	pDeviceList->SelectBestDevice();
 
 	const ALDeviceDesc* pDeviceDesc = pDeviceList->GetDeviceDescByName(snd_device_name.c_str());
@@ -393,7 +432,7 @@ void CSoundRender_CoreA::_initialize(int stage)
 	R_ASSERT2(pDeviceDesc, make_string("Sound device not found: %s", snd_device_name.c_str()));
 	const ALDeviceDesc& deviceDesc = *pDeviceDesc;
 	// OpenAL device
-	pDevice = alcOpenDevice(deviceDesc.name_al);
+	pDevice = alcOpenDevice(*deviceDesc.name_al ? deviceDesc.name_al : nullptr);
 	if (pDevice == nullptr)
 	{
 		CHECK_OR_EXIT(0, "SOUND: OpenAL: Failed to create device.");
@@ -420,7 +459,16 @@ void CSoundRender_CoreA::_initialize(int stage)
 	alcGetError(pDevice);
 
 	// Set active context
-	AC_CHK(alcMakeContextCurrent(pContext));
+	if (alcMakeContextCurrent(pContext) != ALC_TRUE)
+	{
+		alcDestroyContext(pContext);
+		pContext = nullptr;
+		alcCloseDevice(pDevice);
+		pDevice = nullptr;
+		bPresent = FALSE;
+		CHECK_OR_EXIT(0, "SOUND: OpenAL: Failed to activate context.");
+		return;
+	}
 
 	// initialize listener
 	A_CHK(alListener3f (AL_POSITION,0.f,0.f,0.f));
@@ -479,8 +527,8 @@ void CSoundRender_CoreA::_initialize(int stage)
 	Listener.prevVelocity.set(0.0f, 0.0f, 0.0f);
 	Listener.curVelocity.set(0.0f, 0.0f, 0.0f);
 	Listener.accVelocity.set(0.0f, 0.0f, 0.0f);
-	Listener.orientation[0].set(0.0f, 0.0f, 0.0f);
-	Listener.orientation[1].set(0.0f, 0.0f, 0.0f);
+	Listener.orientation[0] = orient[0];
+	Listener.orientation[1] = orient[1];
 
 	inherited::_initialize(stage);
 
@@ -544,13 +592,21 @@ void CSoundRender_CoreA::_clear()
 		T->_destroy();
 		xr_delete(T);
 	}
-	// Reset the current context to NULL.
-	alcMakeContextCurrent(NULL);
-	// Release the context and the device.
-	alcDestroyContext(pContext);
-	pContext = nullptr;
-	alcCloseDevice(pDevice);
-	pDevice = nullptr;
+	s_targets.clear();
+	s_targets_defer.clear();
+
+	if (pContext)
+	{
+		if (alcGetCurrentContext() == pContext)
+			alcMakeContextCurrent(nullptr);
+		alcDestroyContext(pContext);
+		pContext = nullptr;
+	}
+	if (pDevice)
+	{
+		alcCloseDevice(pDevice);
+		pDevice = nullptr;
+	}
 	xr_delete(pDeviceList);
 }
 
