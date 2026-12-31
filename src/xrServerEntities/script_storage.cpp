@@ -489,7 +489,7 @@ bool LoadKernelScriptToGlobal(lua_State* L, const char* name)
 BOOL lua_debug = FALSE;
 
 #ifdef USE_LUA_FUNCTOR_CACHE
-BOOL lua_use_functor_cache = TRUE;
+BOOL lua_use_functor_cache = FALSE;
 #endif
 
 // The mod cost overlay's clock (axr_main): microseconds, as a plain C function (a luabind call costs several times
