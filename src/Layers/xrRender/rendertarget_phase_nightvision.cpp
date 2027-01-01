@@ -23,19 +23,11 @@ void CRenderTarget::phase_nightvision()
 	//////////////////////////////////////////////////////////////////////////
 	//Set MSAA/NonMSAA rendertarget
 #if defined(USE_DX10) || defined(USE_DX11)
-<<<<<<< HEAD
 	ref_rt& dest_rt = overlay_target(); // after an upscaler: output resolution (phase_screen_overlays_upscaled)
 	if (RImplementation.o.ssfx_core)
-		u_setrt(rt_sceneFinal, nullptr, nullptr, nullptr);
+		u_setrt(RCache, rt_sceneFinal, nullptr, nullptr, nullptr);
 	else
-		u_setrt(dest_rt, nullptr, nullptr, nullptr);
-=======
-	ref_rt& dest_rt = RImplementation.o.dx10_msaa ? rt_Generic : rt_Color;
-    if (RImplementation.o.ssfx_core)
-        u_setrt(RCache, rt_sceneFinal, nullptr, nullptr, nullptr);
-    else
-        u_setrt(RCache, dest_rt, nullptr, nullptr, nullptr);
->>>>>>> origin/dev-preformat
+		u_setrt(RCache, dest_rt, nullptr, nullptr, nullptr);
 #else
 	u_setrt(RCache, rt_Generic_0, nullptr, nullptr, nullptr);
 #endif		
@@ -59,7 +51,6 @@ void CRenderTarget::phase_nightvision()
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 	
 #if defined(USE_DX10) || defined(USE_DX11)
-<<<<<<< HEAD
 #ifdef USE_DX11
 	if (RImplementation.o.ssfx_core)
 		HW.pContext->CopyResource(rt_sceneAA->pSurface, rt_sceneFinal->pSurface);
@@ -71,12 +62,6 @@ void CRenderTarget::phase_nightvision()
 	else
 		HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
 #endif
-=======
-    if (RImplementation.o.ssfx_core)
-        HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_sceneAA->pSurface, rt_sceneFinal->pSurface);
-    else
-        HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
->>>>>>> origin/dev-preformat
 #endif
 };
 
@@ -105,19 +90,11 @@ void CRenderTarget::phase_fakescope()
 	//////////////////////////////////////////////////////////////////////////
 	//Set MSAA/NonMSAA rendertarget
 #if defined(USE_DX10) || defined(USE_DX11)
-<<<<<<< HEAD
 	ref_rt& dest_rt = overlay_target(); // after an upscaler: output resolution (phase_screen_overlays_upscaled)
 	if (RImplementation.o.ssfx_core)
-		u_setrt(rt_sceneFinal, nullptr, nullptr, nullptr);
+		u_setrt(RCache, rt_sceneFinal, nullptr, nullptr, nullptr);
 	else
-		u_setrt(dest_rt, nullptr, nullptr, nullptr);
-=======
-	ref_rt& dest_rt = RImplementation.o.dx10_msaa ? rt_Generic : rt_Color;
-    if (RImplementation.o.ssfx_core)
-        u_setrt(RCache, rt_sceneFinal, nullptr, nullptr, nullptr);
-    else
-        u_setrt(RCache, dest_rt, nullptr, nullptr, nullptr);
->>>>>>> origin/dev-preformat
+		u_setrt(RCache, dest_rt, nullptr, nullptr, nullptr);
 
 	RCache.set_CullMode(CULL_NONE);
 	RCache.set_Stencil(FALSE);
@@ -137,7 +114,6 @@ void CRenderTarget::phase_fakescope()
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
-<<<<<<< HEAD
 #ifdef USE_DX11
 	if (RImplementation.o.ssfx_core)
 		HW.pContext->CopyResource(rt_sceneAA->pSurface, rt_sceneFinal->pSurface);
@@ -149,12 +125,6 @@ void CRenderTarget::phase_fakescope()
 	else
 		HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
 #endif
-=======
-    if (RImplementation.o.ssfx_core)
-        HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_sceneAA->pSurface, rt_sceneFinal->pSurface);
-    else
-	    HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
->>>>>>> origin/dev-preformat
 #else
 	//Main pass (we avoid write-read from the same buffer)
 	u_setrt(RCache, rt_Generic_PingPong, nullptr, nullptr, nullptr);
@@ -252,7 +222,6 @@ void CRenderTarget::phase_heatvision()
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
 #if defined(USE_DX10) || defined(USE_DX11)
-<<<<<<< HEAD
 #ifdef USE_DX11
 	if (RImplementation.o.ssfx_core)
 		HW.pContext->CopyResource(rt_sceneAA->pSurface, rt_sceneFinal->pSurface);
@@ -264,12 +233,6 @@ void CRenderTarget::phase_heatvision()
 	else
 		HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
 #endif
-=======
-    if (RImplementation.o.ssfx_core)
-        HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_sceneAA->pSurface, rt_sceneFinal->pSurface);
-    else
-	    HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
->>>>>>> origin/dev-preformat
 #endif
 };
 //--DSR-- HeatVision_start
@@ -279,27 +242,16 @@ void CRenderTarget::phase_3DSSReticle()
 {
     if (!RImplementation.o.ssfx_core)
     {
-<<<<<<< HEAD
         HW.pContext->CopyResource(rt_Generic_2->pSurface, RImplementation.Target->rt_Position->pSurface);
 
         HW.pContext->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0->pSurface);
-=======
-        HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_2->pSurface, RImplementation.Target->rt_Position->pSurface);
-
-        HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0->pSurface);
->>>>>>> origin/dev-preformat
 
         u_setrt(RCache, RImplementation.Target->rt_Generic_0, RImplementation.Target->rt_Position, 0, HW.pBaseZB);
     }
     else
     {
-<<<<<<< HEAD
         HW.pContext->CopyResource(rt_sceneFinal->pSurface, rt_sceneAA->pSurface);
-        u_setrt(rt_sceneAA, 0, 0, rt_tempzb->pZRT);
-=======
-        HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_sceneFinal->pSurface, rt_sceneAA->pSurface);
         u_setrt(RCache, rt_sceneAA, 0, 0, rt_tempzb->pZRT);
->>>>>>> origin/dev-preformat
     }
 
 	RCache.set_CullMode(CULL_CCW);

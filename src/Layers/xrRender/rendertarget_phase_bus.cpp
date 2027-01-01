@@ -515,13 +515,9 @@ static void bus_pass_mips(const bus_pass_run& r, CRT* const* out)
 		if (r.mips & (1 << o))
 		{
 			RCache.unbind_texture(&*out[o]->pTexture);
-<<<<<<< HEAD
 			{
 			HW.pContext->GenerateMips(out[o]->pTexture->get_SRView());
 			}
-=======
-			HW.get_context(CHW::IMM_CTX_ID)->GenerateMips(out[o]->pTexture->get_SRView());
->>>>>>> origin/dev-preformat
 		}
 }
 

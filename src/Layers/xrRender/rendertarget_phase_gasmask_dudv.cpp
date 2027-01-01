@@ -23,19 +23,11 @@ void CRenderTarget::phase_gasmask_dudv()
     //////////////////////////////////////////////////////////////////////////
     //Set MSAA/NonMSAA rendertarget
 #if defined(USE_DX10) || defined(USE_DX11)
-<<<<<<< HEAD
 	ref_rt& dest_rt = overlay_target(); // after an upscaler: output resolution (phase_screen_overlays_upscaled)
 	if (RImplementation.o.ssfx_core)
-		u_setrt(rt_sceneFinal, nullptr, nullptr, nullptr);
+		u_setrt(RCache, rt_sceneFinal, nullptr, nullptr, nullptr);
 	else
-		u_setrt(dest_rt, nullptr, nullptr, nullptr);
-=======
-    ref_rt& dest_rt = RImplementation.o.dx10_msaa ? rt_Generic : rt_Color;
-    if (RImplementation.o.ssfx_core)
-        u_setrt(RCache, rt_sceneFinal, nullptr, nullptr, nullptr);
-    else
-        u_setrt(RCache, dest_rt, nullptr, nullptr, nullptr);
->>>>>>> origin/dev-preformat
+		u_setrt(RCache, dest_rt, nullptr, nullptr, nullptr);
 #else
     u_setrt(RCache, rt_Generic_0, nullptr, nullptr, nullptr);
 #endif		
@@ -62,7 +54,6 @@ void CRenderTarget::phase_gasmask_dudv()
     RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
 #if defined(USE_DX10) || defined(USE_DX11)
-<<<<<<< HEAD
 #ifdef USE_DX11
 	if (RImplementation.o.ssfx_core)
 		HW.pContext->CopyResource(rt_sceneAA->pSurface, rt_sceneFinal->pSurface);
@@ -74,11 +65,5 @@ void CRenderTarget::phase_gasmask_dudv()
 	else
 		HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
 #endif
-=======
-    if (RImplementation.o.ssfx_core)
-        HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_sceneAA->pSurface, rt_sceneFinal->pSurface);
-    else
-        HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
->>>>>>> origin/dev-preformat
 #endif
 };

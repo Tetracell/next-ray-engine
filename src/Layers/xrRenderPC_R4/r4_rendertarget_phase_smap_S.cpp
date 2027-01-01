@@ -48,7 +48,7 @@ void CRenderTarget::phase_smap_keep(ID3DDepthStencilView* zb, u32 size, bool cle
 {
 	if (clear)
 		HW.pContext->ClearDepthStencilView(zb, D3D_CLEAR_DEPTH, 1.0f, 0L);
-	u_setrt(rt_smap_surf, NULL, NULL, zb);
+	u_setrt(RCache, rt_smap_surf, NULL, NULL, zb);
 	D3D_VIEWPORT VP = {0.f, 0.f, (float)size, (float)size, 0, 1};
 	HW.pContext->RSSetViewports(1, &VP);
 	RCache.set_CullMode(CULL_CCW);

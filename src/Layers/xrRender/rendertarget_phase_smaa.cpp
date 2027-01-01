@@ -96,15 +96,11 @@ void CRenderTarget::phase_smaa()
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
 #if defined(USE_DX10) || defined(USE_DX11)
-<<<<<<< HEAD
 #ifdef USE_DX11
 	post_result(dest_rt); // ping-pong in the post chain (r4_post_pingpong)
 #else
 	HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
 #endif
-=======
-	HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
->>>>>>> origin/dev-preformat
 #endif
 }
 
@@ -143,11 +139,7 @@ void CRenderTarget::phase_ssfx_taa()
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
     // Update MV len history for next frame
-<<<<<<< HEAD
 	HW.pContext->CopyResource(rt_ssfx_taa_data->pSurface, rt_ssfx_accum->pSurface);
-=======
-	HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_ssfx_taa_data->pSurface, rt_ssfx_accum->pSurface);
->>>>>>> origin/dev-preformat
 
 	// TAA
 	ref_rt& dest_rt = RImplementation.o.dx10_msaa ? rt_Generic : rt_Color;
@@ -169,11 +161,7 @@ void CRenderTarget::phase_ssfx_taa()
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
 	// Accumulate
-<<<<<<< HEAD
 	HW.pContext->CopyResource(rt_ssfx_taa_pv_frame->pSurface, dest_rt->pSurface);
-=======
-	HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_ssfx_taa_pv_frame->pSurface, dest_rt->pSurface);
->>>>>>> origin/dev-preformat
 
 	// Sharpening phase
 	u_setrt(RCache, rt_sceneAA, nullptr, nullptr, nullptr);

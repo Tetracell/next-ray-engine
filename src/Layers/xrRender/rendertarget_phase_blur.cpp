@@ -262,11 +262,7 @@ void CRenderTarget::phase_ssfx_ssr()
 	{ PIX_EVENT(ssr_march); RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2); }
 
 	// COPY SSR RESULT ( ACC ) ////////////////////////////////////////////
-<<<<<<< HEAD
 	{ PIX_EVENT(ssr_copy); HW.pContext->CopyResource(rt_ssfx_ssr->pSurface, rt_ssfx->pSurface); }
-=======
-	HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_ssfx_ssr->pSurface, rt_ssfx->pSurface);
->>>>>>> origin/dev-preformat
 
 	// Disable/Enable Blur if the value is <= 0
 	//if (ps_ssfx_ssr.y > 0 || ps_ssfx_ssr.x > 1.0)
@@ -421,11 +417,7 @@ void CRenderTarget::phase_ssfx_volumetric_blur()
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
-<<<<<<< HEAD
 	HW.pContext->CopyResource(rt_Generic_2->pSurface, rt_ssfx_accum->pSurface);
-=======
-	HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_2->pSurface, rt_ssfx_accum->pSurface);
->>>>>>> origin/dev-preformat
 };
 
 void CRenderTarget::phase_ssfx_water_blur()
@@ -488,11 +480,7 @@ void CRenderTarget::phase_ssfx_water_blur()
 	}
 	else
 	{
-<<<<<<< HEAD
 		HW.pContext->CopyResource(rt_ssfx_temp2->pSurface, rt_ssfx_temp->pSurface);
-=======
-		HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_ssfx_temp2->pSurface, rt_ssfx_temp->pSurface);
->>>>>>> origin/dev-preformat
 
 		u_setrt(RCache, rt_ssfx_temp, 0, 0, NULL);
 		RCache.set_CullMode(CULL_NONE);
@@ -644,13 +632,9 @@ void CRenderTarget::phase_ssfx_sss()
 
 
 	// BLUR
-<<<<<<< HEAD
 	// Straight into rt_ssfx_sss (was rt_ssfx_temp2 and a copy): this pass reads rt_ssfx_temp only, and rt_ssfx_temp2
 	// is cleared before its next use (phase_combine)
-	u_setrt(rt_ssfx_sss, nullptr, nullptr, nullptr);
-=======
 	u_setrt(RCache, rt_ssfx_sss, nullptr, nullptr, nullptr);
->>>>>>> origin/dev-preformat
 
 	RCache.set_CullMode(CULL_NONE);
 	RCache.set_Stencil(FALSE);
@@ -672,11 +656,7 @@ void CRenderTarget::phase_ssfx_sss()
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
 
-<<<<<<< HEAD
 	// (no copy: the pass above wrote rt_ssfx_sss)
-=======
-	//HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_ssfx_sss->pTexture->surface_get(), rt_ssfx_temp2->pTexture->surface_get());
->>>>>>> origin/dev-preformat
 
 };
 
@@ -1008,7 +988,6 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 		}
 	};
 
-<<<<<<< HEAD
 	if (pass_used[0])
 	{
 		RCache.set_Geometry(g_combine);
@@ -1024,9 +1003,6 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 		skip_pass(rt_ssfx_sss_ext2, s_pass_cleared[1]);
 		return;
 	}
-=======
-	HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_ssfx_sss_ext->pSurface, rt_ssfx_sss_tmp->pSurface);
->>>>>>> origin/dev-preformat
 
 	// SSS Ext 2 -------------------------------------------------------
 
@@ -1051,7 +1027,6 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 	RCache.set_c("id_offset", 1);
 	RCache.get_ConstantDirect(strLights, 4 * sizeof(Fvector4) * 2, 0, 0, &LightData);
 
-<<<<<<< HEAD
 	if (pass_used[1])
 	{
 		RCache.set_Geometry(g_combine);
@@ -1061,12 +1036,6 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 	}
 	else
 		skip_pass(rt_ssfx_sss_ext2, s_pass_cleared[1]);
-=======
-	RCache.set_Geometry(g_combine);
-	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
-
-	HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_ssfx_sss_ext2->pSurface, rt_ssfx_sss_tmp->pSurface);
->>>>>>> origin/dev-preformat
 
 	// Combine ---------------------------------------------------------
 
@@ -1156,15 +1125,11 @@ void CRenderTarget::phase_ssfx_fog_scattering()
 
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
-<<<<<<< HEAD
 #ifdef USE_DX11
 	post_result(dest_rt); // ping-pong in the post chain (r4_post_pingpong)
 #else
 	HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
 #endif
-=======
-	HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
->>>>>>> origin/dev-preformat
 
 }
 
@@ -1203,15 +1168,11 @@ void CRenderTarget::phase_ssfx_motion_blur()
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
-<<<<<<< HEAD
 #ifdef USE_DX11
 	post_result(dest_rt); // ping-pong in the post chain (r4_post_pingpong)
 #else
 	HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
 #endif
-=======
-	HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
->>>>>>> origin/dev-preformat
 }
 
 #endif

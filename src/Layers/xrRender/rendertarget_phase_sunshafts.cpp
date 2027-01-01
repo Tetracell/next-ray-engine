@@ -200,10 +200,6 @@ void CRenderTarget::phase_sunshafts()
 
 	RCache.set_Stencil(FALSE);
 #if defined(USE_DX10) || defined(USE_DX11)
-<<<<<<< HEAD
 	HW.pContext->CopyResource(rt_Generic_0->pSurface, rt_Generic->pSurface);
-=======
-	HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_0->pSurface, rt_Generic->pSurface);
->>>>>>> origin/dev-preformat
 #endif
 };

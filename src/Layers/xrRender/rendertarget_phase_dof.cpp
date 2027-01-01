@@ -84,7 +84,6 @@ void CRenderTarget::phase_dof()
 
 	//Resolve RT
 #if defined(USE_DX10) || defined(USE_DX11)
-<<<<<<< HEAD
 #ifdef USE_DX11
 	if (RImplementation.o.ssfx_core)
 		HW.pContext->CopyResource(rt_sceneAA->pSurface, rt_sceneFinal->pSurface);
@@ -96,11 +95,5 @@ void CRenderTarget::phase_dof()
 	else
 		HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
 #endif
-=======
-    if (RImplementation.o.ssfx_core)
-        HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_sceneAA->pSurface, rt_sceneFinal->pSurface);
-    else
-        HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
->>>>>>> origin/dev-preformat
 #endif
 };
