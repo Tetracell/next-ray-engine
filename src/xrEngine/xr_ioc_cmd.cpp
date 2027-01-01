@@ -40,6 +40,7 @@ xr_token vid_bpp_token[] =
 };
 
 extern float r_wallmarks_ssa_k;
+extern float psShedulerMax;
 extern BOOL r_wallmarks_static;
 extern BOOL r_wallmarks_dynamic;
 //-----------------------------------------------------------------------
@@ -1280,6 +1281,7 @@ void CCC_Register()
 	// bone damage modifier
 	CMD4(CCC_Float, "g_hit_pwr_modif", &hit_modifier, .5f, 3.f);
 	CMD4(CCC_Float, "ai_path_budget_ms", &ps_ai_path_budget_ms, 0.f, 50.f);
+	CMD4(CCC_Float, "sheduler_budget_max", &psShedulerMax, 3.f, 66.f);
 
 	CMD4(CCC_Float, "g_dispersion_base", &g_dispersion_base, 0.0f, 5.0f);
 	CMD4(CCC_Float, "g_dispersion_factor", &g_dispersion_factor, 0.1f, 10.0f);
