@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../xrRender/light_smap_keep.h"
+
 extern int ps_r2_mt_render_lights;
 extern int ps_r2_mt_render_light_uncached;
 extern int ps_r2_mt_render_light_pipeline;
@@ -133,10 +135,14 @@ class LocalShadowAtlas
 		graph.traverse((CSector*)L->SpatialComponent->spatial.sector,
 			frustum, L->position, L->X.S.combine);
 		L->GMLight.RGraph.clear_static<false>();
+		graph.i_static_trees = 0;
 		{
 			ScopedStaticGraphTransfer transfer(L->GMLight, graph, true);
 			graph.r_dsgraph_capture_static();
 		}
+		// light_smap_keep: the render thread reads these after take_static's wait
+		L->GMLight.i_static_trees = graph.i_static_trees;
+		L->m_static_version++;
 		// Only the static passes and sorted queues belong to the cache.
 		graph.RGraph.mapWater.clear();
 		graph.RGraph.mapLOD.clear();
@@ -202,7 +208,8 @@ class LocalShadowAtlas
 				if (gather && L->SpatialComponent->spatial.sector)
 					plan.jobs.push_back({L, plan.fresh++});
 			}
-			else if (can_record_static(L))
+			// A lamp with a kept shadow map (light_smap_keep) is drawn by the render thread
+			else if (can_record_static(L) && !light_smap_keep::wanted(L))
 				plan.jobs.push_back({L});
 		}
 

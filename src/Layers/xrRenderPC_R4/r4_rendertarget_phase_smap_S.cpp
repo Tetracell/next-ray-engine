@@ -43,47 +43,47 @@ void CRenderTarget::phase_smap_spot(CBackend& cmd_list, light* L)
 	//RCache.ClearZB( rt_smap_depth->pZRT, 1.0f);
 }
 
-void CRenderTarget::phase_smap_keep(ID3DDepthStencilView* zb, u32 size, bool clear)
+void CRenderTarget::phase_smap_keep(CBackend& cmd_list, ID3DDepthStencilView* zb, u32 size, bool clear)
 {
 	if (clear)
-		HW.get_context(CHW::IMM_CTX_ID)->ClearDepthStencilView(zb, D3D_CLEAR_DEPTH, 1.0f, 0L);
-	u_setrt(RCache, rt_smap_surf, NULL, NULL, zb);
+		cmd_list.ClearZB(zb, 1.0f);
+	u_setrt(cmd_list, rt_smap_surf, NULL, NULL, zb);
 	D3D_VIEWPORT VP = {0.f, 0.f, (float)size, (float)size, 0, 1};
-	HW.get_context(CHW::IMM_CTX_ID)->RSSetViewports(1, &VP);
-	RCache.set_CullMode(CULL_CCW);
-	RCache.set_Stencil(FALSE);
-	RCache.set_ColorWriteEnable(FALSE);
+	cmd_list.SetViewport(VP);
+	cmd_list.set_CullMode(CULL_CCW);
+	cmd_list.set_Stencil(FALSE);
+	cmd_list.set_ColorWriteEnable(FALSE);
 }
 
 // The backend skips a texture list it has already set, so the view is re-applied on every stage the atlas texture is
 // bound to; the next set_Element applies it on any other
-static void smap_keep_apply(CTexture* T)
+static void smap_keep_apply(CBackend& cmd_list, CTexture* T)
 {
 	for (u32 stage = 0; stage < CBackend::mtMaxPixelShaderTextures; ++stage)
-		if (RCache.get_ActiveTexture(stage) == T)
-			T->apply_view(RCache, stage);
+		if (cmd_list.get_ActiveTexture(stage) == T)
+			T->apply_view(cmd_list, stage);
 }
 
 static ID3DShaderResourceView* s_smap_keep_saved = nullptr;
 
-void CRenderTarget::smap_keep_bind(light* L)
+void CRenderTarget::smap_keep_bind(CBackend& cmd_list, light* L)
 {
 	if (!L->m_smap_keep_srv)
 		return;
 	CTexture* T = rt_smap_depth->pTexture._get();
 	s_smap_keep_saved = T->get_SRView();
 	T->set_SRView(L->m_smap_keep_srv);
-	smap_keep_apply(T);
+	smap_keep_apply(cmd_list, T);
 }
 
-void CRenderTarget::smap_keep_unbind(light* L)
+void CRenderTarget::smap_keep_unbind(CBackend& cmd_list, light* L)
 {
 	if (!L->m_smap_keep_srv)
 		return;
 	CTexture* T = rt_smap_depth->pTexture._get();
 	T->set_SRView(s_smap_keep_saved);
 	s_smap_keep_saved = nullptr;
-	smap_keep_apply(T);
+	smap_keep_apply(cmd_list, T);
 }
 
 void CRenderTarget::phase_smap_spot_tsh(CBackend& cmd_list, light* L)

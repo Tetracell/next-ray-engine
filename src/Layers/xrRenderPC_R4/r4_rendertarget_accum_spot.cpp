@@ -49,6 +49,9 @@ bool CRenderTarget::use_peak_volumetrics() const
 
 bool CRenderTarget::can_record_spot(light* L, bool volumetric)
 {
+	// A kept lamp shadow map (light_smap_keep) is bound in place of the atlas on the render thread only
+	if (L->m_smap_keep_srv)
+		return false;
 	// Initial clear, stencil recompression and blend-copy stay on the render thread.
 	const auto& options = RImplementation.o;
 	if (dwAccumulatorClearMark != Device.dwFrame || options.nvstencil || !options.fp16_blend ||

@@ -2,13 +2,16 @@
 #include "../../xrEngine/xr_object.h"
 #include "FBasicVisual.h"
 #include "SkeletonCustom.h"
+#include "light_smap_keep.h"
 
 extern int ps_r2_shadow_omnipart_vischeck;
 
 #ifdef USE_DX11
-// Lamp shadow maps kept between frames, see light_smap_keep.h. NOT WIRED on the MT renderer merge: the upstream
-// local shadow pipeline (LocalShadowAtlas, retained command lists) replaced the loop it hooked into. The settings
-// stay so old user.ltx files load; r4_light_smap_keep has no effect here
+// Lamp shadow maps kept between frames, see light_smap_keep.h. On the MT renderer: a lamp with a kept map gets no
+// worker static job in the atlas (LocalShadowAtlas::build asks wanted()), the render thread draws its map into the
+// lamp's own texture on the light's shadow context when something changed, and the lamp is accumulated on the
+// render thread with that texture in place of the atlas (CRenderTarget::can_record_spot leaves it out of the
+// worker spot batches)
 namespace light_smap_keep
 {
 	int ps_keep = 1;
@@ -261,7 +264,7 @@ namespace light_smap_keep
 	}
 
 	// The lamp's entry when its shadow map can be kept this frame, else nullptr. fresh: the entry already holds it
-	static entry* get(light* L, bool decorative, bool forward, bool grass, bool& fresh)
+	static entry* get(light* L, const CDSGraphManager& G, bool decorative, bool forward, bool grass, bool& fresh)
 	{
 		fresh = false;
 		if (!ps_keep)
@@ -300,11 +303,11 @@ namespace light_smap_keep
 			trees = true;
 		}
 		u64 dynamic = 0;
-		if (!dynamic_empty(L->GMLight))
+		if (!dynamic_empty(G))
 		{
 			// Dynamic casters that are where and as they were when the map was drawn keep it too (an item on the floor,
 			// a body): r4_light_smap_keep_dynamic. The stat counts the lamps whose casters are unchanged either way
-			dynamic = dynamic_signature(L->GMLight);
+			dynamic = dynamic_signature(G);
 			auto found = s_entries.find(L);
 			const bool still = found != s_entries.end() && found->second.valid && found->second.dynamic == dynamic;
 			if (still)
@@ -382,6 +385,45 @@ namespace light_smap_keep
 		e.valid = true;
 	}
 
+	// Draws the lamp's casters into its own map on the light's shadow context (G: its graph, holding this frame's
+	// static and dynamic casters). Overlay mode: the static casters from the base texture, drawn again only when they
+	// change, then the dynamic ones on top
+	static void draw(CRenderTarget& T, CBackend& cmd, CDSGraphManager& G, entry& e, light* L)
+	{
+		const u32 size = L->X.S.size;
+		const auto view = [&]()
+		{
+			cmd.set_xform_world(Fidentity);
+			cmd.set_xform_view(L->X.S.view);
+			cmd.set_xform_project(L->X.S.project);
+		};
+		if (e.overlay)
+		{
+			if (!e.base_valid || e.base_version != L->m_static_version || memcmp(&e.base_combine, &L->X.S.combine, sizeof(Fmatrix)))
+			{
+				T.phase_smap_keep(cmd, e.base_dsv, size);
+				view();
+				G.r_dsgraph_render_static(0, false);
+				e.base_version = L->m_static_version;
+				e.base_combine = L->X.S.combine;
+				e.base_valid = true;
+			}
+			cmd.set_ZB(nullptr); // neither texture bound while copying
+			HW.get_context(cmd.context_id)->CopyResource(e.tex, e.base_tex);
+			T.phase_smap_keep(cmd, e.dsv, size, false);
+			view();
+			G.r_dsgraph_render_dynamic(0, true);
+		}
+		else
+		{
+			T.phase_smap_keep(cmd, e.dsv, size);
+			view();
+			G.r_dsgraph_render_static(0, false);
+			G.r_dsgraph_render_dynamic(0, true);
+		}
+		filled(e, L);
+	}
+
 	// Entries of lamps not drawn for a while
 	static void sweep()
 	{
@@ -395,6 +437,16 @@ namespace light_smap_keep
 			else
 				++it;
 		}
+	}
+
+	// The atlas plan (LocalShadowAtlas::build): a lamp with an entry is drawn by the render thread, into its own map
+	// or the atlas, so no worker records its static casters into the atlas
+	bool wanted(light* L)
+	{
+		if (!ps_keep || L->flags.bHudMode)
+			return false;
+		auto it = s_entries.find(L);
+		return it != s_entries.end() && it->second.tex;
 	}
 
 	void forget(light* L)
@@ -602,6 +654,9 @@ bool check_grass_shadow(light* L, CFrustum VB)
 
 void CRender::render_lights(CBackend& cmd_list, light_Package& LP)
 {
+#ifdef USE_DX11
+	light_smap_keep::sweep();
+#endif
 	stats.ls_shadowed_in += (u32)LP.v_shadowed.size();
 	stats.ls_unshadowed_point_in += (u32)LP.v_point.size();
 	stats.ls_unshadowed_spot_in += (u32)LP.v_spot.size();
@@ -726,9 +781,12 @@ void CRender::render_lights(CBackend& cmd_list, light_Package& LP)
 			if (!static_planned && L->m_moving_frames < StaticCacheWarmupFrames)
 			{
 				L->GMLight.RGraph.clear_static<false>();
+				dsgraph.i_static_trees = 0;
 				dsgraph.r_dsgraph_capture_static();
 				swap_static_graph(L->GMLight, dsgraph);
+				L->GMLight.i_static_trees = dsgraph.i_static_trees; // light_smap_keep
 				L->m_moving_frames++;
+				L->m_static_version++;
 			}
 
 			dsgraph.r_dsgraph_capture_dynamic(L->ignore_object, candidates);
@@ -805,7 +863,34 @@ void CRender::render_lights(CBackend& cmd_list, light_Package& LP)
 #else
 						const bool has_casters = bDeferred_Shadows || bForward_Shadows;
 #endif
-						if (has_casters)
+						bool kept = false;
+#ifdef USE_DX11
+						// Kept shadow map (light_smap_keep): the lamp's own texture, drawn only when something changed.
+						// Its static casters must be on this thread: a lamp whose static casters a worker recorded into
+						// the atlas this frame is drawn as usual (the next frame's plan leaves it to this thread)
+						L->m_smap_keep_srv = nullptr;
+						if (has_casters && !decorative)
+						{
+							const bool keep_grass = !light_smap_keep::ps_keep_grass && Details && Details->dtSlots &&
+								check_grass_shadow(L, ViewBase) && L->flags.bShadow;
+							bool keep_fresh = false;
+							if (light_smap_keep::entry* keep = light_smap_keep::get(L, dsgraph, decorative, bForward_Shadows, keep_grass, keep_fresh))
+							{
+								if (keep_fresh || !static_recorded)
+								{
+									if (!keep_fresh)
+										light_smap_keep::draw(*Target, shadow_commands, dsgraph, *keep, L);
+									L->m_smap_keep_srv = keep->srv;
+									L->X.S.transluent = FALSE;
+									stats.s_merged++;
+									kept = true;
+								}
+								else
+									keep->valid = false;
+							}
+						}
+#endif
+						if (has_casters && !kept)
 						{
 							stats.s_merged++;
 							if (!static_recorded || !dsgraph.RGraph.mapDynamicPasses[0][0].empty() ||
@@ -903,6 +988,9 @@ void CRender::render_lights(CBackend& cmd_list, light_Package& LP)
 					}
 #endif
 					light* L = L_spot_s[cursor++];
+#ifdef USE_DX11
+					Target->smap_keep_bind(cmd_list, L); // its kept shadow map in place of the atlas (light_smap_keep)
+#endif
 					Target->accum_spot(cmd_list, L);
 					render_indirect(cmd_list, L);
 #if RENDER == R_R4
@@ -910,6 +998,7 @@ void CRender::render_lights(CBackend& cmd_list, light_Package& LP)
 					Target->prepare_spot_volume(cmd_list, L, volume);
 					if (volume.draw)
 						Target->draw_spot_volume(cmd_list, L, volume.intensity);
+					Target->smap_keep_unbind(cmd_list, L);
 #else
 					if (L->flags.bVolumetric && RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS))
 					{
