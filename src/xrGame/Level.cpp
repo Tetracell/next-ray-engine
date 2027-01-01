@@ -1564,9 +1564,10 @@ int CLevel::LuaGC()
             log_lua_pool(when);
         }
         static int pause_set = 0;
-        if (psLua_GCPause && psLua_GCPause != pause_set)
+        if (psLua_GCPause != pause_set)
         {
-            lua_gc(L, LUA_GCSETPAUSE, psLua_GCPause);
+            // Back to 0: Lua's default again (200), not whatever was set last
+            lua_gc(L, LUA_GCSETPAUSE, psLua_GCPause ? psLua_GCPause : 200);
             pause_set = psLua_GCPause;
         }
         // The steps scripts made since the last (stat_frame_pacing): their time, the GC states long ones began in
