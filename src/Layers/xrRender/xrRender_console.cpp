@@ -464,6 +464,7 @@ Fvector4 ps_vignette_control = {.0f, .0f, .0f, .0f};
 
 float ps_particle_update_coeff = 1.f;
 int ps_r__particle_collision_mt = 1; // cast particle collision rays on the worker pool
+float ps_r__particle_collision_dist = 150.f; // no collision rays for effects farther than this (m), 0 = off
 
 /////////////////////////////////
 
@@ -2425,6 +2426,7 @@ void xrRender_initconsole()
 
 	CMD4(CCC_Float, "particle_update_mod", &ps_particle_update_coeff, 0.04f, 10.f);
 	CMD4(CCC_Integer, "r__particle_collision_mt", &ps_r__particle_collision_mt, 0, 1);
+	CMD4(CCC_Float, "r__particle_collision_dist", &ps_r__particle_collision_dist, 0.f, 10000.f);
 
     CMD4(CCC_Float, "r__rain_exp", &r_rain_exp, 0.1f, 5.f);
     CMD4(CCC_Float, "r__rain_k", &r_rain_k, 10.f, 300.f);

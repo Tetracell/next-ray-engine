@@ -241,6 +241,22 @@ namespace particle_stats
 }
 #endif
 
+// r__particle_collision_dist: effects farther than this from the camera skip their collision rays (0 = always collide).
+// 01-01 swamp: Campfire Visual Rework's wind effects cast ~700 rays a frame from campfires ~565 m away on average
+extern float ps_r__particle_collision_dist;
+static bool collision_in_range(const CParticleEffect* pe)
+{
+#ifndef _EDITOR
+	if (ps_r__particle_collision_dist <= 0.f)
+		return true;
+	// The effect's bounds from the last update, grown by their radius
+	const float d = ps_r__particle_collision_dist + pe->vis.sphere.R;
+	return Device.vCameraPosition.distance_to_sqr(pe->vis.sphere.P) <= d * d;
+#else
+	return true;
+#endif
+}
+
 void CParticleEffect::OnFrame(u32 frame_dt)
 {
 #ifndef _EDITOR
@@ -288,7 +304,7 @@ void CParticleEffect::OnFrame(u32 frame_dt)
 				// our actions
 				if (m_Def->m_Flags.is(CPEDef::dfFramed | CPEDef::dfAnimated))
 					m_Def->ExecuteAnimate(particles, p_cnt, fDT_STEP);
-				if (m_Def->m_Flags.is(CPEDef::dfCollision))
+				if (m_Def->m_Flags.is(CPEDef::dfCollision) && collision_in_range(this))
 					m_Def->ExecuteCollision(particles, p_cnt, fDT_STEP, this, m_CollisionCallback);
 				
 				//-move action
@@ -339,7 +355,7 @@ void CParticleEffect::OnFrame(u32 frame_dt)
 			if (!particles) return;
 			if (m_Def->m_Flags.is(CPEDef::dfFramed | CPEDef::dfAnimated))
 				m_Def->ExecuteAnimate(particles, p_cnt, Device.fTimeDelta);
-			if (m_Def->m_Flags.is(CPEDef::dfCollision))
+			if (m_Def->m_Flags.is(CPEDef::dfCollision) && collision_in_range(this))
 				m_Def->ExecuteCollision(particles, p_cnt, Device.fTimeDelta, this, m_CollisionCallback);
 			if (p_cnt)
 			{

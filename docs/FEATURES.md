@@ -29,6 +29,7 @@ All on by default, same image.
 | `mt_calc_bones_parallel` | 1 | animations on all cores |
 | `mt_rain_task` | 1 | rain drops updated beside the particles, not before them |
 | `r__particle_collision_mt` | 1 | particle collision rays on all cores (anomaly fields, sparks) |
+| `r__particle_collision_dist` | 150 | particle effects farther than this (m) from the camera skip collision rays, 0 = always collide |
 
 ## Lua and A-Life
 
