@@ -7,6 +7,7 @@
 */
 
 #include <stdio.h>
+#include <string.h>
 
 #define lib_base_c
 #define LUA_LIB
@@ -444,11 +445,53 @@ LJLIB_CF(gcinfo)
   return 1;
 }
 
+/* neXt-Ray: who calls collectgarbage (lua_xr_gccaller). Only the main thread runs scripts */
+#define XR_GCCALLERS 16
+static struct { char src[LUA_IDSIZE]; int opt, line; unsigned calls; } xr_gccallers[XR_GCCALLERS];
+static int xr_gccallers_n = 0;
+
+static void xr_gccaller_note(lua_State *L, int opt)
+{
+  lua_Debug ar;
+  const char *src = "?";
+  int line = -1, i;
+  if (lua_getstack(L, 1, &ar) && lua_getinfo(L, "Sl", &ar)) {
+    src = ar.short_src;
+    line = ar.currentline;
+  }
+  for (i = 0; i < xr_gccallers_n; i++)
+    if (xr_gccallers[i].opt == opt && xr_gccallers[i].line == line && !strcmp(xr_gccallers[i].src, src)) {
+      xr_gccallers[i].calls++;
+      return;
+    }
+  if (xr_gccallers_n < XR_GCCALLERS) {
+    i = xr_gccallers_n++;
+    strncpy(xr_gccallers[i].src, src, LUA_IDSIZE - 1);
+    xr_gccallers[i].src[LUA_IDSIZE - 1] = 0;
+    xr_gccallers[i].opt = opt;
+    xr_gccallers[i].line = line;
+    xr_gccallers[i].calls = 1;
+  }
+}
+
+LUA_API const char *lua_xr_gccaller(int i, int *opt, int *line, unsigned *calls)
+{
+  if (i < 0 || i >= xr_gccallers_n)
+    return NULL;
+  *opt = xr_gccallers[i].opt;
+  *line = xr_gccallers[i].line;
+  *calls = xr_gccallers[i].calls;
+  xr_gccallers[i].calls = 0;
+  return xr_gccallers[i].src;
+}
+
 LJLIB_CF(collectgarbage)
 {
   int opt = lj_lib_checkopt(L, 1, LUA_GCCOLLECT,  /* ORDER LUA_GC* */
     "\4stop\7restart\7collect\5count\1\377\4step\10setpause\12setstepmul");
   int32_t data = lj_lib_optint(L, 2, 0);
+  if (opt != LUA_GCCOUNT)
+    xr_gccaller_note(L, opt);
   if (opt == LUA_GCCOUNT) {
     setnumV(L->top, (lua_Number)G(L)->gc.total/1024.0);
   } else {

@@ -1228,6 +1228,28 @@ static void lua_gc_finalize_step()
     }
 }
 
+// Every 30 s: the scripts that called collectgarbage() with anything but "count" since, and how often. A "step" each
+// frame restarts the collector whatever lua_gc_pause says (01-01: a cycle ~10 times a second in the swamp)
+static void lua_gc_callers_log()
+{
+    static u32 s_last_ms = 0;
+    if (Device.dwTimeGlobal - s_last_ms < 30000)
+        return;
+    const u32 span_ms = Device.dwTimeGlobal - s_last_ms;
+    const bool first = s_last_ms == 0;
+    s_last_ms = Device.dwTimeGlobal;
+    static const char* opts[] = { "stop", "restart", "collect", "count", "countb", "step", "setpause", "setstepmul" };
+    int opt = 0, line = 0;
+    unsigned calls = 0;
+    for (int i = 0; const char* src = lua_xr_gccaller(i, &opt, &line, &calls); i++)
+    {
+        if (!calls || first)
+            continue;
+        Msg("* [Lua GC] collectgarbage(\"%s\") from %s:%d, %u calls in %.0f s", (opt >= 0 && opt < 8) ? opts[opt] : "?", src,
+            line, calls, span_ms / 1000.f);
+    }
+}
+
 #if XRCORE_PROFILER == PROFILER_OPTICK
 extern std::atomic<u32> g_prof_stalker_updates;
 extern std::atomic<u32> g_prof_binder_updates;
@@ -1239,6 +1261,7 @@ void CLevel::OnFrame()
 
 	if (psLua_ParallelGC && psLua_ParallelGC_Paced && Device.LuaGC)
 		lua_gc_finalize_step();
+	lua_gc_callers_log();
 
 	CALifeUpdateManager::catch_up();
 
