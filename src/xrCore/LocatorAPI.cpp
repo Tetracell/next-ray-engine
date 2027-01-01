@@ -1798,14 +1798,16 @@ IReader* CLocatorAPI::r_open(LPCSTR path, LPCSTR _fname)
 
 IReader* CLocatorAPI::r_open_optional(LPCSTR _fname)
 {
+	// Held while reading too, as in r_open_impl: desc is an entry of m_files
+	xrSRWLockGuard guard(m_files_lock, true);
 	string_path fname;
-	file_open_data data;
-	if (!check_for_file(0, _fname, fname, data))
+	const file* desc = 0;
+	if (!check_for_file(0, _fname, fname, desc))
 		return (0);
 
 	IReader* R = 0;
-	if (0xffffffff != data.desc.vfs)
-		file_from_archive(R, fname, data);
+	if (0xffffffff != desc->vfs)
+		file_from_archive(R, fname, *desc);
 	else
 	{
 		u32 size;
