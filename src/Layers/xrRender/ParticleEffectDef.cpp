@@ -18,6 +18,11 @@ using namespace PS;
 extern float ps_particle_update_coeff;
 extern int ps_r__particle_collision_mt;
 
+#ifndef _EDITOR
+// stat_particles: collision rays cast by the effect updating on this thread (the update reads it before and after)
+thread_local u32 g_pe_collision_rays = 0;
+#endif
+
 //------------------------------------------------------------------------------
 // class CParticleEffectDef
 //------------------------------------------------------------------------------
@@ -162,6 +167,7 @@ void CPEDef::ExecuteCollision(PAPI::Particle* particles, u32 p_cnt, float dt, CP
 	const bool use_prepick = ps_r__particle_collision_mt && p_cnt >= 16;
 	if (use_prepick)
 	{
+		g_pe_collision_rays += p_cnt;
 		prepick.resize(p_cnt);
 		CObjectSpace& space = g_pGameLevel->ObjectSpace;
 		const u32 chunk = 16;
@@ -226,6 +232,7 @@ void CPEDef::ExecuteCollision(PAPI::Particle* particles, u32 p_cnt, float dt, CP
 					hit = pre.range >= 0.f;
 					if (dyn)
 					{
+						g_pe_collision_rays++;
 						collide::rq_result RD;
 						if (g_pGameLevel->ObjectSpace.RayPick(m.posB, dir, RQ.range, collide::rqtObject, RD, NULL)
 							&& RD.O && (!hit || RD.range < RQ.range))
@@ -238,6 +245,7 @@ void CPEDef::ExecuteCollision(PAPI::Particle* particles, u32 p_cnt, float dt, CP
 				else
 				{
 					collide::rq_target RT = dyn ? collide::rqtBoth : collide::rqtStatic;
+					g_pe_collision_rays++;
 					hit = g_pGameLevel->ObjectSpace.RayPick(m.posB, dir, dist, RT, RQ, NULL);
 				}
 				if (hit)

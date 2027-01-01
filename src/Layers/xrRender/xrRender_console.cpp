@@ -800,6 +800,22 @@ public:
 	}
 };
 
+namespace particle_stats { void start(float seconds); }
+class CCC_ParticleStats : public IConsole_Command
+{
+public:
+	CCC_ParticleStats(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	virtual void Execute(LPCSTR args)
+	{
+		const float seconds = float(atof(args));
+		particle_stats::start(seconds > 0.f ? _min(seconds, 60.f) : 10.f);
+	}
+	virtual void Info(TInfo& I)
+	{
+		xr_strcpy(I, "each particle effect's update time, count, particles and collision rays per frame, the top 30 to the log [seconds, default 10]");
+	}
+};
+
 namespace tree_batch_stats { void start(float seconds); }
 class CCC_TreeBatchStats : public IConsole_Command
 {
@@ -2121,6 +2137,7 @@ void xrRender_initconsole()
 	CMD4(CCC_DbgShadowSkip, "r4_dbg_shadow_skip", &ps_r4_dbg_shadow_skip, 0, 7);
 	CMD4(CCC_DbgShadowSkip, "r4_dbg_main_skip", &ps_r4_dbg_main_skip, 0, 7);
 	CMD1(CCC_TreeBatchStats, "stat_tree_batches");
+	CMD1(CCC_ParticleStats, "stat_particles");
 	CMD1(CCC_HizStats, "stat_hiz");
 	CMD4(CCC_Integer, "r4_hiz_cull", &ps_r4_hiz_cull, 0, 1);
 	// SSS 24's position and heat upscale skipped on frames without night vision, heat vision or a 3DSS scope

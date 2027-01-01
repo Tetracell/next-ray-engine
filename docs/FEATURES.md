@@ -91,7 +91,7 @@ the shader ones.
 | `perf_overlay_mods` | Lua time per MO2 mod |
 | `hang_watchdog` | 60: a frozen game writes a report and closes after that many seconds (0 off) |
 | `flight_record`, `flight_play` | record and replay camera flights as benchmarks |
-| `stat_frame_pacing`, `stat_lua_sample`, `stat_cpu_passes`, `stat_gpu_passes`, `stat_tex_stream`, ... | profilers |
+| `stat_frame_pacing`, `stat_lua_sample`, `stat_cpu_passes`, `stat_gpu_passes`, `stat_particles`, `stat_tex_stream`, ... | profilers |
 | `mouse_filter` | 0: smooths uneven mouse input (macOS) |
 
 Crash reports go to `appdata\logs\crash_<date>.txt` and name the script and mod at fault.
