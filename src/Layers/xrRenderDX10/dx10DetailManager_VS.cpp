@@ -716,7 +716,7 @@ void CDetailManager::hw_Render_dump(CBackend& cmd_list, const Fvector4& consts, 
 					{
 						SlotItem& Instance = **_iI;
 
-						if (shadow_pass && L && L->position.distance_to_sqr(Instance.position) >= _sqr(L->range))
+						if (!RImplementation.GMBase.is_sector_visible(RImplementation.pOutdoorSector))
 							continue;
 
 						if (phase == CRender::PHASE_SMAP && L)

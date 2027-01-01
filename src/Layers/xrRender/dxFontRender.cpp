@@ -195,7 +195,7 @@ void dxFontRender::OnRender(CGameFont& owner)
 		// The glyphs: cells of 64 in a 512 x 512 atlas, the PlayStation set from cell 32
 		if (glyph_count && pGlyphShader)
 		{
-			FVF::TL* g = (FVF::TL*)RCache.Vertex.Lock(glyph_count * 4, pGeom.stride(), vOffset);
+			FVF::TL* g = (FVF::TL*)dxRenderDeviceRender::Instance().Vertex.Lock(glyph_count * 4, pGeom.stride(), vOffset);
 			FVF::TL* g0 = g;
 			for (u32 k = 0; k < glyph_count; ++k)
 			{
@@ -212,7 +212,7 @@ void dxFontRender::OnRender(CGameFont& owner)
 				g++;
 			}
 			const u32 gCount = (u32)(g - g0);
-			RCache.Vertex.Unlock(gCount, pGeom.stride());
+			dxRenderDeviceRender::Instance().Vertex.Unlock(gCount, pGeom.stride());
 			RCache.set_Shader(pGlyphShader);
 			RCache.set_Geometry(pGeom);
 			RCache.Render(D3DPT_TRIANGLELIST, vOffset, 0, gCount, 0, gCount / 2);

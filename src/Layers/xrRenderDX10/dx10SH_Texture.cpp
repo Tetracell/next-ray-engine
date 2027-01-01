@@ -243,11 +243,6 @@ void CTexture::set_surface(ID3DBaseTexture* surf)
 			CHK_DX(HW.pDevice->CreateShaderResourceView(pSurface, NULL, &m_pSRView));
 	}
 
-	if (old_view)
-	{
-		SRVSManager.ReplaceView(old_view, m_pSRView);
-		old_view->Release();
-	}
 }
 
 // binds a resource through a view made for it, for buffers the default view cannot describe

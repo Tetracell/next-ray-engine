@@ -853,10 +853,10 @@ void CHW::DestroyDevice()
     }
 #ifdef USE_DX11
     DestroySwapChain();
-    _RELEASE(pContext);
 #else
     _SHOW_REF("refCount:m_pSwapChain", m_pSwapChain);
     _RELEASE(m_pSwapChain);
+#endif
 
 #ifdef USE_DX11
 	for (u32 id = 0; id < D3DContextCount; ++id)
