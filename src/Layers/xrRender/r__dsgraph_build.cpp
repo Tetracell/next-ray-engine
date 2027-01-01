@@ -34,7 +34,6 @@ ICF float CalcSSA(float& distSQ, Fvector& C, dxRender_Visual* V)
     return CalcSSA(distSQ, C, V->vis.sphere.R);
 }
 
-<<<<<<< HEAD
 #ifdef USE_DX11
 // r4_dbg_shadow_skip: leave kinds of objects out of all shadow maps to measure their cost with stat_gpu_passes.
 // 1 trees, 2 other static objects, 4 dynamic objects
@@ -51,8 +50,6 @@ namespace hiz { bool test_static(const Fbox& box, bool tree); }
 namespace sun_receivers { bool test_caster(const Fbox& box, u32 cascade); }
 #endif
 
-ICF bool R4FullDetailRejectStatic(dxRender_Visual* pVisual, bool normalPhase)
-=======
 // Shadow graphs use the viewer's distance even when their own origin is a light.
 ICF float StaticSSA(const CDSGraphManager& graph, float& distSQ, dxRender_Visual* visual)
 {
@@ -67,7 +64,6 @@ ICF float StaticSSA(const CDSGraphManager& graph, float& distSQ, dxRender_Visual
 }
 
 ICF bool R4FullDetailRejectStatic(const CDSGraphManager& graph, dxRender_Visual* pVisual, bool normalPhase)
->>>>>>> origin/dev-preformat
 {
 #if RENDER == R_R4
 	if (ps_r4_full_detail_distance_scale >= 1.f || !normalPhase ||

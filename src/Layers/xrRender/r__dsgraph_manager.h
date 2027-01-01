@@ -27,16 +27,11 @@ public:
 	}
 	void r_dsgraph_render_ui();
 	void r_dsgraph_render_ui_3d();
-<<<<<<< HEAD
-	u32										i_options;		// input:	culling options
-	u32										i_doptions;
-	int										i_sun_cascade = -1;	// input:	sun cascade this graph captures casters for, -1 none
-	u32										i_static_trees = 0;	// output:	trees and bushes among the static objects inserted (light_smap_keep)
-=======
 	u32										i_options = 0;		// input:	culling options
 	u32										i_doptions = 0;
 	u32										i_phase = IRender_interface::PHASE_NORMAL;
->>>>>>> origin/dev-preformat
+	int										i_sun_cascade = -1;	// input:	sun cascade this graph captures casters for, -1 none
+	u32										i_static_trees = 0;	// output:	trees and bushes among the static objects inserted (light_smap_keep)
 	Fvector									i_vBase;		// input:	"view" point
 	CFrustum								i_frustum;		// input:	"view" frustum
 	Fmatrix									i_mXFORM;		// input:	4x4 xform
@@ -217,15 +212,11 @@ public:
 	void r_dsgraph_capture_main(bool overlap);
 	void r_dsgraph_capture_lights();
 	void r_dsgraph_capture_static();
-<<<<<<< HEAD
-	void r_dsgraph_capture_dynamic(CObject* O = nullptr);
+	void r_dsgraph_capture_dynamic(CObject* O = nullptr, xr_vector<ISpatialShared>* candidates = nullptr);
 	// r_dsgraph_capture_dynamic's spatial query run ahead of it: it only reads the spatial database (shared lock) and
 	// fills this graph's own list, so the lamps' queries run in parallel (r4_lights_parallel_query)
 	void r_dsgraph_prefetch_dynamic();
 	bool m_dynamic_prefetched = false;
-=======
-	void r_dsgraph_capture_dynamic(CObject* O = nullptr, xr_vector<ISpatialShared>* candidates = nullptr);
->>>>>>> origin/dev-preformat
 
     template<bool free = false>
 	void clear()

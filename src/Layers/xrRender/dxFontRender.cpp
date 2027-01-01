@@ -18,12 +18,8 @@ dxFontRender::~dxFontRender()
 void dxFontRender::Initialize(LPCSTR cShader, LPCSTR cTexture)
 {
 	pShader.create(cShader, cTexture);
-<<<<<<< HEAD
 	pGlyphShader.create(cShader, "ui\\ui_gamepad_glyphs");
-	pGeom.create(FVF::F_TL, RCache.Vertex.Buffer(), RCache.QuadIB);
-=======
 	pGeom.create(FVF::F_TL, dxRenderDeviceRender::Instance().Vertex.Buffer(), dxRenderDeviceRender::Instance().QuadIB);
->>>>>>> origin/dev-preformat
 }
 
 extern ENGINE_API xr_atomic_bool g_bRendering;

@@ -101,11 +101,7 @@ dxRender_Visual* CModelPool::Instance_Duplicate(dxRender_Visual* V, bool add_ref
 	if (!add_ref)
 		return N;
 	{
-<<<<<<< HEAD
 		// inc ref counter: refs++ is not atomic, so take the lock exclusively
-=======
-		// inc ref counter
->>>>>>> origin/dev-preformat
 		xrSRWLockGuard g(ModelsLock);
 		auto it = std::lower_bound(Models.begin(), Models.end(), V, std::less<>{});
 		if (it != Models.end() && it->model == V)

@@ -220,14 +220,8 @@ static void bus_mask_base_to_slot0(CBackend& cmd_list, const SPS* ps)
 	if (ps->bus_base_s)
 	{
 		ID3DSamplerState* s = nullptr;
-<<<<<<< HEAD
-		HW.pContext->PSGetSamplers(ps->bus_base_s, 1, &s);
-		HW.pContext->PSSetSamplers(0, 1, &s);
-		SSManager.InvalidatePSSampler0();
-=======
 		HW.get_context(cmd_list.context_id)->PSGetSamplers(ps->bus_base_s, 1, &s);
 		HW.get_context(cmd_list.context_id)->PSSetSamplers(0, 1, &s);
->>>>>>> origin/dev-preformat
 		_RELEASE(s);
 	}
 }

@@ -581,7 +581,6 @@ CBlend* CKinematicsAnimated::LL_PlayCycle(u16 part, MotionID motion_ID, BOOL bMi
 			else LL_CloseCycle(part, 1 << channel);
 		}
 
-<<<<<<< HEAD
 		constexpr u32 kMaxPartBlends = MAX_BLENDED * MAX_CHANNELS;
 		BlendSVec& blends = blend_cycles[part];
 		if (blends.size() == kMaxPartBlends)
@@ -608,11 +607,19 @@ CBlend* CKinematicsAnimated::LL_PlayCycle(u16 part, MotionID motion_ID, BOOL bMi
 			}
 		}
 
+		// Additive animations (channel 2) can skip their first frame
+		BOOL SkipFirstFrame = FALSE;
+		if (channel == 2)
+		{
+			CMotionDef* m_def = m_Motions[motion_ID.slot].motions.motion_def(motion_ID.idx);
+			SkipFirstFrame = m_def->SkipFirstFrame();
+		}
+
 		result = IBlend_Create();
 		if (result)
 		{
 			IBlendSetup(*result, part, channel, motion_ID, bMixing, blendAccrue, blendFalloff,
-			            Speed, noloop, Callback, CallbackParam);
+			            Speed, noloop, Callback, CallbackParam, SkipFirstFrame);
 			for (u32 bone : def->bones)
 			{
 				if (!(*bones)[bone])
@@ -624,19 +631,6 @@ CBlend* CKinematicsAnimated::LL_PlayCycle(u16 part, MotionID motion_ID, BOOL bMi
 	}
 
 	if (destroy_callback)
-=======
-    BOOL SkipFirstFrame = FALSE;
-    if (channel == 2)
-    {
-        CMotionDef *m_def = m_Motions[motion_ID.slot].motions.motion_def(motion_ID.idx);
-        SkipFirstFrame = m_def->SkipFirstFrame();
-    }
-
-	_DBG_SINGLE_USE_MARKER;
-	IBlendSetup(*B, part, channel, motion_ID, bMixing, blendAccrue, blendFalloff, Speed, noloop, Callback,
-                CallbackParam, SkipFirstFrame);
-	for (u32 i = 0; i < P->bones.size(); i++)
->>>>>>> origin/dev-preformat
 	{
 		// The detached slot stays reserved until the callback has seen its original contents.
 		destroy_callback->BlendDestroy(*evicted);
@@ -787,19 +781,8 @@ void CKinematicsAnimated::LL_UpdateTracks(float dt, bool b_force, bool leave_ble
 		{
 			if (!*it)
 			{
-<<<<<<< HEAD
 				blends.erase(it);
 				continue;
-=======
-				DestroyCycle(B);
-				blend_cycles[part].erase(I);
-				E = blend_cycles[part].end();
-				I--;
-
-                // for additive animations, set value of blend id to 65535 when the blend is destroyed
-                if (B.channel == 2)
-                    B.Add_ID = u16(65535);
->>>>>>> origin/dev-preformat
 			}
 
 			CBlend& blend = **it;
@@ -809,6 +792,9 @@ void CKinematicsAnimated::LL_UpdateTracks(float dt, bool b_force, bool leave_ble
 				if (blend.update(dt, blend.Callback) && !leave_blends)
 				{
 					DestroyCycle(blend);
+					// additive animations: a destroyed blend's id is the free marker 65535
+					if (blend.channel == 2)
+						blend.Add_ID = u16(65535);
 					blends.erase(it);
 					continue;
 				}

@@ -45,15 +45,11 @@ public:
 	vis_data hom;
 	u32 frame_render;
 	light* m_parent;
-<<<<<<< HEAD
-	u8 m_moving_frames;
+	u8 m_moving_frames = 0;
 	u32 m_static_version = 0; // bumped whenever its static shadow casters are captured again (light_smap_keep)
 #ifdef USE_DX11
 	ID3DShaderResourceView* m_smap_keep_srv = nullptr; // this frame: its own kept shadow map in place of the atlas
 #endif
-=======
-	u8 m_moving_frames = 0;
->>>>>>> origin/dev-preformat
 
 	int omnipart_num;
 	s8 sss_id;

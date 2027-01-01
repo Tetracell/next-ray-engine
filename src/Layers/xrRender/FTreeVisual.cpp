@@ -212,105 +212,9 @@ void FTreeVisual::Render(CBackend& cmd_list, float LOD, u32)
 		directions[0].set(0.f, -99.f, 0.f, 1.f);
 		for (int i = 1; i < count; ++i)
 		{
-<<<<<<< HEAD
-			player_pos.set(Device.vCameraPosition.x, Device.vCameraPosition.y, Device.vCameraPosition.z, -1);
-		}
-
-		Fvector4* c_grass;
-		{
-			void* GrassData;
-			RCache.get_ConstantDirect(c_c_BendersPos, BendersQty * sizeof(Fvector4) * 2, &GrassData, 0, 0);
-
-			c_grass = (Fvector4*)GrassData;
-		}
-		VERIFY(c_grass);
-
-		// Benders that can't reach this tree (farther in XZ than their radius from its bounding sphere, plus a margin
-		// for the displacement of the benders before them) contribute exactly 0 in the leaf shaders' loops. The ones
-		// that can come first, in their order, the rest are far benders of strength 0: the same result in any leaf
-		// shader, and the neXt-Ray patch mod's leaf shaders stop after nextray_benders.x (.y for the previous frame)
-		// Level trees keep their bounding sphere in world space (as the static graph uses it); a sphere far from the
-		// tree's origin is taken as model space and placed with the tree's matrix, which the leaf shaders use
-		const float tree_scale = _max(_max(xform.i.magnitude(), xform.j.magnitude()), xform.k.magnitude());
-		Fvector tree_c = vis.sphere.P;
-		float tree_r = vis.sphere.R;
-		if (tree_c.distance_to(xform.c) > vis.sphere.R * _max(tree_scale, 1.f) * 2.f + 5.f)
-		{
-			xform.transform_tiny(tree_c, vis.sphere.P);
-			tree_r = vis.sphere.R * tree_scale;
-		}
-		tree_r += 3.f;
-		const bool cull = ps_r4_tree_bender_cull != 0;
-		auto reaches = [&](const Fvector4& p)
-		{
-			const float r = p.w > 0.f ? p.w : ps_ssfx_int_grass_params_1.x;
-			const float dx = p.x - tree_c.x, dz = p.z - tree_c.z;
-			const float reach = r + 0.001f + tree_r;
-			return dx * dx + dz * dz <= reach * reach;
-		};
-		static const Fvector4 far_pos = { 1.e5f, -1.e5f, 1.e5f, 0.001f };
-		static const Fvector4 far_dir = { 0.f, -99.f, 0.f, 0.f };
-		int count_cur = BendersQty, count_prev = BendersQty;
-
-		if (c_grass)
-		{
-			Fvector4 pos[16], dir[16];
-			pos[0].set(player_pos);
-			dir[0].set(0.0f, -99.0f, 0.0f, 1.0f);
-			for (int Bend = 1; Bend < BendersQty; Bend++)
-			{
-				pos[Bend].set(GData.pos[Bend].x, GData.pos[Bend].y, GData.pos[Bend].z, GData.radius_curr[Bend]);
-				dir[Bend].set(GData.dir[Bend].x, GData.dir[Bend].y, GData.dir[Bend].z, GData.str[Bend]);
-			}
-			int k = 0;
-			for (int Bend = 0; Bend < BendersQty; Bend++)
-			{
-				if (cull && !reaches(pos[Bend]))
-					continue;
-				c_grass[k].set(pos[Bend]);
-				c_grass[k + 16].set(dir[Bend]);
-				k++;
-			}
-			count_cur = k;
-			for (; k < BendersQty; k++)
-			{
-				c_grass[k].set(far_pos);
-				c_grass[k + 16].set(far_dir);
-			}
-		}
-
-		Fvector4* c_prevgrass;
-		{
-			void* prevGrassData;
-			RCache.get_ConstantDirect(c_c_PrevBendersPos, BendersQty * sizeof(Fvector4) * 2, &prevGrassData, 0, 0);
-
-			c_prevgrass = (Fvector4*)prevGrassData;
-		}
-		VERIFY(c_prevgrass);
-
-		if (c_prevgrass)
-		{
-			int k = 0;
-			for (int Bend = 0; Bend < BendersQty; Bend++)
-			{
-				if (cull && !reaches(GData.prev_pos[Bend]))
-					continue;
-				c_prevgrass[k].set(GData.prev_pos[Bend]);
-				c_prevgrass[k + 16].set(GData.prev_dir[Bend]);
-				k++;
-			}
-			count_prev = k;
-			for (; k < BendersQty; k++)
-			{
-				c_prevgrass[k].set(far_pos);
-				c_prevgrass[k + 16].set(far_dir);
-			}
-=======
 			positions[i].set(grass.pos[i].x, grass.pos[i].y, grass.pos[i].z, grass.radius_curr[i]);
 			directions[i].set(grass.dir[i].x, grass.dir[i].y, grass.dir[i].z, grass.str[i]);
->>>>>>> origin/dev-preformat
 		}
-		RCache.set_c(c_nextray_benders, float(count_cur), float(count_prev), 1.f, 0.f); // z = 1: the counts are valid
 	}
 	upload_benders(cmd_list, c_c_BendersPos, count, positions, directions);
 	upload_benders(cmd_list, c_c_PrevBendersPos, count, grass.prev_pos, grass.prev_dir);
@@ -366,7 +270,6 @@ void FTreeVisual_ST::Load(const char* N, IReader* data, u32 dwFlags)
 	inherited::Load(N, data, dwFlags);
 }
 
-<<<<<<< HEAD
 #ifdef USE_DX11
 // stat_tree_batches <seconds>: how many tree draws could be merged into instanced draws. Per pass kind (main view,
 // shadow maps): draws, tree parts (visual objects) drawn, distinct geometry (model and detail level) and runs of
@@ -413,8 +316,13 @@ namespace tree_batch_stats
 		xrLogger::FlushLog();
 	}
 
-	void record(const void* object, const void* geom, u32 vbase, u32 ibase, u32 prims)
+	void record(u32 phase, const void* object, const void* geom, u32 vbase, u32 ibase, u32 prims)
 	{
+		if (!s_active)
+			return;
+		// MT renderer: tree draws are recorded on several threads
+		static xrCriticalSection lock;
+		xrCriticalSectionGuard guard(&lock);
 		if (!s_active)
 			return;
 		if (Device.dwFrame != s_prev_frame)
@@ -434,7 +342,7 @@ namespace tree_batch_stats
 				return;
 			}
 		}
-		kind_stats& k = s_kinds[RImplementation.phase == CRender::PHASE_SMAP ? 1 : 0];
+		kind_stats& k = s_kinds[phase == CRender::PHASE_SMAP ? 1 : 0];
 		const u64 key = (u64(size_t(geom)) * 0x9E3779B97F4A7C15ull) ^ (u64(vbase) << 40) ^ (u64(ibase) << 20) ^ u64(prims);
 		k.draws++;
 		k.seen.insert(key);
@@ -447,23 +355,15 @@ namespace tree_batch_stats
 }
 #endif
 
-void FTreeVisual_ST::Render(float LOD)
-{
-	inherited::Render(LOD);
-#ifdef USE_DX11
-	tree_batch_stats::record(this, &*rm_geom, vBase, iBase, dwPrimitives);
-#endif
-	RCache.set_Geometry(rm_geom);
-	RCache.Render(D3DPT_TRIANGLELIST, vBase, 0, vCount, iBase, dwPrimitives);
-	RCache.stat.r.s_flora.add(vCount);
-=======
 void FTreeVisual_ST::Render(CBackend& cmd_list, float LOD, u32 phase)
 {
 	inherited::Render(cmd_list, LOD, phase);
+#ifdef USE_DX11
+	tree_batch_stats::record(phase, this, &*rm_geom, vBase, iBase, dwPrimitives);
+#endif
 	cmd_list.set_Geometry(rm_geom);
 	cmd_list.Render(D3DPT_TRIANGLELIST, vBase, 0, vCount, iBase, dwPrimitives);
 	cmd_list.stat.geometry(phase == IRender_interface::PHASE_SMAP).s_flora.add(vCount);
->>>>>>> origin/dev-preformat
 }
 
 #ifdef USE_DX11
@@ -475,11 +375,11 @@ static void write_rows(Fvector4* rows, const Fmatrix& m)
 	rows[2].set(m._13, m._23, m._33, m._43);
 }
 
-void FTreeVisual::write_instance(Fvector4* rows) const
+void FTreeVisual::write_instance(CBackend& cmd_list, Fvector4* rows) const
 {
 	// The values Render sets for a tree
 	Fmatrix xform_v;
-	xform_v.mul_43(RCache.get_xform_view(), xform);
+	xform_v.mul_43(cmd_list.get_xform_view(), xform);
 	write_rows(rows, xform);
 	write_rows(rows + 3, xform_v);
 	const float s = ps_r__Tree_SBC * 1.3333f;
@@ -505,12 +405,12 @@ u64 FTreeVisual_ST::instance_key(float LOD)
 	return m_inst_key;
 }
 
-void FTreeVisual_ST::render_instances(float LOD, u32 count)
+void FTreeVisual_ST::render_instances(CBackend& cmd_list, float LOD, u32 phase, u32 count)
 {
-	FTreeVisual::Render(LOD);
-	RCache.set_Geometry(rm_geom);
-	RCache.RenderInstanced(D3DPT_TRIANGLELIST, vBase, 0, vCount, iBase, dwPrimitives, count);
-	RCache.stat.r.s_flora.add(vCount * count);
+	FTreeVisual::Render(cmd_list, LOD, phase);
+	cmd_list.set_Geometry(rm_geom);
+	cmd_list.RenderInstanced(D3DPT_TRIANGLELIST, vBase, 0, vCount, iBase, dwPrimitives, count);
+	cmd_list.stat.geometry(phase == IRender_interface::PHASE_SMAP).s_flora.add(vCount * count);
 }
 #endif
 
@@ -563,18 +463,12 @@ void FTreeVisual_PM::Render(CBackend& cmd_list, float LOD, u32 phase)
 		lod_id = last_lod;
 	VERIFY(lod_id>=0 && lod_id<int(pSWI->count));
 	FSlideWindow& SW = pSWI->sw[lod_id];
-<<<<<<< HEAD
 #ifdef USE_DX11
-	tree_batch_stats::record(this, &*rm_geom, vBase, iBase + SW.offset, SW.num_tris);
+	tree_batch_stats::record(phase, this, &*rm_geom, vBase, iBase + SW.offset, SW.num_tris);
 #endif
-	RCache.set_Geometry(rm_geom);
-	RCache.Render(D3DPT_TRIANGLELIST, vBase, 0, SW.num_verts, iBase + SW.offset, SW.num_tris);
-	RCache.stat.r.s_flora.add(SW.num_verts);
-=======
 	cmd_list.set_Geometry(rm_geom);
 	cmd_list.Render(D3DPT_TRIANGLELIST, vBase, 0, SW.num_verts, iBase + SW.offset, SW.num_tris);
 	cmd_list.stat.geometry(phase == IRender_interface::PHASE_SMAP).s_flora.add(SW.num_verts);
->>>>>>> origin/dev-preformat
 }
 
 #ifdef USE_DX11
@@ -590,15 +484,15 @@ u64 FTreeVisual_PM::instance_key(float LOD)
 	return m_inst_key | (u64(lod_id + 1) << 48);
 }
 
-void FTreeVisual_PM::render_instances(float LOD, u32 count)
+void FTreeVisual_PM::render_instances(CBackend& cmd_list, float LOD, u32 phase, u32 count)
 {
-	FTreeVisual::Render(LOD);
+	FTreeVisual::Render(cmd_list, LOD, phase);
 	const int lod_id = tree_pm_lod_id(pSWI, LOD, last_lod);
 	last_lod = lod_id;
 	FSlideWindow& SW = pSWI->sw[lod_id];
-	RCache.set_Geometry(rm_geom);
-	RCache.RenderInstanced(D3DPT_TRIANGLELIST, vBase, 0, SW.num_verts, iBase + SW.offset, SW.num_tris, count);
-	RCache.stat.r.s_flora.add(SW.num_verts * count);
+	cmd_list.set_Geometry(rm_geom);
+	cmd_list.RenderInstanced(D3DPT_TRIANGLELIST, vBase, 0, SW.num_verts, iBase + SW.offset, SW.num_tris, count);
+	cmd_list.stat.geometry(phase == IRender_interface::PHASE_SMAP).s_flora.add(SW.num_verts * count);
 }
 #endif
 

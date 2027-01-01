@@ -88,11 +88,8 @@ inline CResourceManager::map_CS& CResourceManager::GetShaderMap() { return m_cs;
 template <typename T>
 inline resptr_core<T, resptr_base<T>> CResourceManager::CreateShader(const char* name)
 {
-<<<<<<< HEAD
 	PROF_EVENT("CreateShader (HS/DS/CS)");
-=======
 	using ref_sh = resptr_core<T, resptr_base<T>>;
->>>>>>> origin/dev-preformat
 	// compile under compileGuard only, so creationGuard users (render thread) don't wait for D3DCompile
 	xrCriticalSectionGuard compile_guard(compileGuard);
 	ShaderTypeTraits<T>::MapType& sh_map = GetShaderMap<ShaderTypeTraits<T>::MapType>();

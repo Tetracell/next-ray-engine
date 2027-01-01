@@ -125,8 +125,11 @@ namespace tree_instancing
 	static xr_unordered_map<u64, variant> s_variants; // by the original pass
 	static shared_str s_instances_name;
 
+	static xrCriticalSection s_variants_lock; // MT renderer: static ranges are recorded on several threads
+
 	static variant* get(SPass& pass)
 	{
+		xrCriticalSectionGuard guard(&s_variants_lock);
 		variant& v = s_variants[u64(size_t(&pass))];
 		if (v.orig_vs == &*pass.vs && v.orig_constants == &*pass.constants)
 			return v.valid ? &v : nullptr;
@@ -202,6 +205,7 @@ namespace tree_instancing
 
 void tree_instancing_reset()
 {
+	xrCriticalSectionGuard guard(&tree_instancing::s_variants_lock);
 	tree_instancing::s_variants.clear();
 }
 #endif
@@ -291,6 +295,42 @@ void CDSGraphManager::sort_render_queue(RenderQueue& queue)
 		std::sort(queue.begin(), queue.end());
 	else
 		xr_parallel_sort(queue.begin(), queue.end());
+
+#ifdef USE_DX11
+	// Trees of the same geometry next to each other in each run of the same state (instKey, set when captured), the
+	// ones that share a draw first and the single ones after them (instKey 0), so the run switches shaders once
+	// Only static trees get an instKey (r__dsgraph_build.cpp), so any queue can go through this
+	if (ps_r4_tree_instancing)
+	{
+		for (size_t begin = 0, end; begin < queue.size(); begin = end)
+		{
+			end = begin + 1;
+			while (end < queue.size() && queue[end].sortKey == queue[begin].sortKey)
+				end++;
+			if (!queue[begin].instKey)
+				continue;
+			if (end - begin < 2)
+			{
+				queue[begin].instKey = 0;
+				continue;
+			}
+			PROF_EVENT("tree instancing: order");
+			std::sort(queue.begin() + begin, queue.begin() + end,
+				[](const RenderPacket& a, const RenderPacket& b) { return a.instKey < b.instKey; });
+			for (size_t i = begin, run_end; i < end; i = run_end)
+			{
+				run_end = i + 1;
+				while (run_end < end && queue[run_end].instKey == queue[i].instKey)
+					run_end++;
+				if (run_end - i == 1)
+					queue[i].instKey = 0;
+			}
+			// 0 - 1 wraps to the largest: the single ones last
+			std::sort(queue.begin() + begin, queue.begin() + end,
+				[](const RenderPacket& a, const RenderPacket& b) { return a.instKey - 1 < b.instKey - 1; });
+		}
+	}
+#endif
 }
 
 template<bool BusMask>
@@ -326,6 +366,13 @@ void CDSGraphManager::render_queue_range(CBackend& render_backend, const RenderP
 	R_constant_table* pCS = nullptr;
 	ID3DState* pState = nullptr;
 	STextureList* pTextures = nullptr;
+#ifdef USE_DX11
+	const bool instancing = ps_r4_tree_instancing && static_geometry &&
+		(phase == CRender::PHASE_NORMAL || phase == CRender::PHASE_SMAP);
+	vs_type inst_for_vs = nullptr;
+	R_constant_table* inst_for_cs = nullptr;
+	tree_instancing::variant* inst_cached = nullptr;
+#endif
 
 	u64 high = 0;
 
@@ -375,10 +422,41 @@ void CDSGraphManager::render_queue_range(CBackend& render_backend, const RenderP
 #endif
 		}
 
-		// Compare low key stuff regardless, too high collision probability
-		if (packet.pVS != pVS)
+#ifdef USE_DX11
+		// Tree instancing: a run of two or more packets with the same state and geometry (within this range), drawn
+		// with the pass's instanced variant (a single tree is drawn as before)
+		tree_instancing::variant* inst = nullptr;
+		u32 run_end = i + 1;
+		if (instancing && packet.instKey)
 		{
-			pVS = packet.pVS;
+			while (run_end < count && packets[run_end].instKey == packet.instKey && packets[run_end].sortKey == packet.sortKey)
+				run_end++;
+			if (run_end - i >= 2)
+			{
+				if (packet.pVS != inst_for_vs || packet.pCS != inst_for_cs)
+				{
+					inst_for_vs = packet.pVS;
+					inst_for_cs = packet.pCS;
+					u32 iPass = 0;
+					SPass* pass = nullptr;
+					for (; iPass < SHADER_PASSES_MAX && !pass; ++iPass)
+						pass = tree_instancing::pass_of(packet, iPass);
+					inst_cached = pass ? tree_instancing::get(*pass) : nullptr;
+				}
+				inst = inst_cached;
+			}
+		}
+		vs_type packet_vs = inst ? &*inst->vs : packet.pVS;
+		R_constant_table* packet_cs = inst ? &*inst->constants : packet.pCS;
+#else
+		vs_type packet_vs = packet.pVS;
+		R_constant_table* packet_cs = packet.pCS;
+#endif
+
+		// Compare low key stuff regardless, too high collision probability
+		if (packet_vs != pVS)
+		{
+			pVS = packet_vs;
 			render_backend.set_VS(pVS);
 		}
 
@@ -391,9 +469,9 @@ void CDSGraphManager::render_queue_range(CBackend& render_backend, const RenderP
 			}
 		}
 
-		if (packet.pCS != pCS)
+		if (packet_cs != pCS)
 		{
-			pCS = packet.pCS;
+			pCS = packet_cs;
 			render_backend.set_Constants(pCS);
 		}
 
@@ -413,6 +491,32 @@ void CDSGraphManager::render_queue_range(CBackend& render_backend, const RenderP
 			apply_graph_object(render_backend, item.pObject, phase);
 		}
 
+#ifdef USE_DX11
+		if (inst)
+		{
+			PROF_EVENT("tree instancing: draw");
+			const u32 n_run = run_end - i;
+			FTreeVisual* first = static_cast<FTreeVisual*>(item.pVisual);
+			const float run_LOD = calcLOD(item.ssa, item.pVisual->vis.sphere.R);
+			render_backend.LOD.set_LOD(run_LOD);
+			for (u32 done = 0; done < n_run; done += tree_instancing::instances_max)
+			{
+				const u32 n = _min(n_run - done, tree_instancing::instances_max);
+				void* data = nullptr;
+				render_backend.get_ConstantDirect(tree_instancing::s_instances_name, n * FTreeVisual::instance_rows * sizeof(Fvector4),
+					&data, nullptr, nullptr);
+				if (!data)
+					break;
+				Fvector4* rows = (Fvector4*)data;
+				for (u32 k = 0; k < n; k++)
+					static_cast<FTreeVisual*>(packets[i + done + k].item.pVisual)->write_instance(render_backend,
+						rows + k * FTreeVisual::instance_rows);
+				first->render_instances(render_backend, run_LOD, phase, n);
+			}
+			i = run_end - 1;
+			continue;
+		}
+#endif
 		float LOD = calcLOD(item.ssa, item.pVisual->vis.sphere.R);
 #ifdef USE_DX11
 		render_backend.LOD.set_LOD(LOD);
@@ -436,248 +540,8 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 		if (queue.empty())
 			continue;
 		if constexpr (!BusMask)
-<<<<<<< HEAD
-		{
-			PROF_EVENT("r_dsgraph_sort", PROF_CAT(Rendering));
-			if (queue.size() < 4096)
-				std::sort(queue.begin(), queue.end());
-			else
-				xr_parallel_sort(queue.begin(), queue.end());
-		}
-
-#ifdef USE_DX11
-		// Trees of the same geometry next to each other in each run of the same state (instKey, set when captured), the
-		// ones that share a draw first and the single ones after them (instKey 0), so the run switches shaders once
-		const bool instancing = ps_r4_tree_instancing && static_geometry &&
-			(RImplementation.phase == CRender::PHASE_NORMAL || RImplementation.phase == CRender::PHASE_SMAP);
-		if (instancing)
-		{
-			for (size_t begin = 0, end; begin < queue.size(); begin = end)
-			{
-				end = begin + 1;
-				while (end < queue.size() && queue[end].sortKey == queue[begin].sortKey)
-					end++;
-				if (!queue[begin].instKey)
-					continue;
-				if (end - begin < 2)
-				{
-					queue[begin].instKey = 0;
-					continue;
-				}
-				PROF_EVENT("tree instancing: order");
-				std::sort(queue.begin() + begin, queue.begin() + end,
-					[](const RenderPacket& a, const RenderPacket& b) { return a.instKey < b.instKey; });
-				for (size_t i = begin, run_end; i < end; i = run_end)
-				{
-					run_end = i + 1;
-					while (run_end < end && queue[run_end].instKey == queue[i].instKey)
-						run_end++;
-					if (run_end - i == 1)
-						queue[i].instKey = 0;
-				}
-				// 0 - 1 wraps to the largest: the single ones last
-				std::sort(queue.begin() + begin, queue.begin() + end,
-					[](const RenderPacket& a, const RenderPacket& b) { return a.instKey - 1 < b.instKey - 1; });
-			}
-		}
-#endif
-
-		// 2. Render
-		PROF_EVENT("r_dsgraph_submit", PROF_CAT(Rendering));
-		vs_type pVS = nullptr;
-
-#if defined(USE_DX10) || defined(USE_DX11)
-		gs_type pGS = nullptr;
-#endif
-
-		ps_type pPS = nullptr;
-
-#ifdef USE_DX11
-		hs_type pHS = nullptr;
-		ds_type pDS = nullptr;
-#endif
-		
-		R_constant_table* pCS = nullptr;
-		ID3DState* pState = nullptr;
-#ifdef USE_DX11
-		vs_type inst_for_vs = nullptr;
-		R_constant_table* inst_for_cs = nullptr;
-		tree_instancing::variant* inst_cached = nullptr;
-#endif
-		STextureList* pTextures = nullptr;
-#ifdef USE_DX11
-		const bool split = ps_r4_gpu_passes_split && (RImplementation.phase == CRender::PHASE_NORMAL ? static_geometry : RImplementation.phase == CRender::PHASE_SMAP);
-		ps_type split_ps = nullptr;
-#endif
-
-        u64 high = 0;
-
-        for (size_t packet_index = 0; packet_index < queue.size(); ++packet_index)
-        {
-            auto& packet = queue[packet_index];
-#if defined(USE_DX10) || defined(USE_DX11)
-            u32 value = 0;
-            if constexpr (BusMask)
-            {
-                value = bus_mask_value(packet.item.pObject, packet.item.bus_tag);
-                if (!value)
-                    continue;
-            }
-#endif
-
-            auto& currentKey = packet.sortKey;
-            if (currentKey.high != high)
-            {
-                high = currentKey.high;
-
-                if (packet.pState != pState)
-                {
-                    pState = packet.pState;
-                    RCache.set_States(pState);
-                }
-
-#if defined(USE_DX10) || defined(USE_DX11)
-                if (packet.pGS != pGS)
-                {
-                    pGS = packet.pGS;
-                    RCache.set_GS(pGS);
-                }
-#endif
-
-#ifdef USE_DX11
-                if (packet.pHS != pHS)
-                {
-                    pHS = packet.pHS;
-                    RCache.set_HS(pHS);
-                }
-                if (packet.pDS != pDS)
-                {
-                    pDS = packet.pDS;
-                    RCache.set_DS(pDS);
-                }
-#endif
-            }
-
-#ifdef USE_DX11
-			// Tree instancing: a run of two or more packets with the same state and geometry, drawn with the pass's
-			// instanced variant (a single tree is drawn as before: its constants cost less than an instance's)
-			tree_instancing::variant* inst = nullptr;
-			size_t run_end = packet_index + 1;
-			if (instancing && packet.instKey)
-			{
-				while (run_end < queue.size() && queue[run_end].instKey == packet.instKey && queue[run_end].sortKey == packet.sortKey)
-					run_end++;
-				// One pass for a state's trees: looked up once
-				if (packet.pVS != inst_for_vs || packet.pCS != inst_for_cs)
-				{
-					inst_for_vs = packet.pVS;
-					inst_for_cs = packet.pCS;
-					SPass* pass = tree_instancing::pass_of(packet, iPass);
-					inst_cached = pass ? tree_instancing::get(*pass) : nullptr;
-				}
-				inst = inst_cached;
-			}
-			vs_type packet_vs = inst ? &*inst->vs : packet.pVS;
-			R_constant_table* packet_cs = inst ? &*inst->constants : packet.pCS;
-#else
-			vs_type packet_vs = packet.pVS;
-			R_constant_table* packet_cs = packet.pCS;
-#endif
-
-            // Compare low key stuff regardless, too high collision probability
-            if (packet_vs != pVS)
-            {
-                pVS = packet_vs;
-                RCache.set_VS(pVS);
-            }
-
-#ifdef USE_DX11
-			if (split && packet.pPS != split_ps)
-			{
-				if (split_ps)
-					gpu_profiler::event_end();
-				split_ps = packet.pPS;
-				gpu_profiler::event_begin(gpu_scope_name(split_ps));
-			}
-#endif
-
-            if constexpr (!BusMask)
-            {
-                if (packet.pPS != pPS)
-                {
-                    pPS = packet.pPS;
-                    RCache.set_PS(pPS);
-                }
-            }
-
-            if (packet_cs != pCS)
-            {
-                pCS = packet_cs;
-                RCache.set_Constants(pCS);
-            }
-
-            if (packet.pTextures != pTextures)
-            {
-                pTextures = packet.pTextures;
-                RCache.set_Textures(pTextures);
-                RImplementation.apply_lmaterial();
-            }
-
-			auto& item = packet.item;
-			// Opaque custom-FOV geometry keeps all of its original material passes.
-			CCustomFOVInitializer projection(item.fov, true);
-			if (!static_geometry)
-			{
-				RCache.set_xform_world(*item.pMatrix);
-				RImplementation.apply_object(item.pObject);
-				RImplementation.apply_lmaterial();
-			}
-
-#ifdef USE_DX11
-			if (inst)
-			{
-				PROF_EVENT("tree instancing: draw");
-				const u32 count = u32(run_end - packet_index);
-				FTreeVisual* first = static_cast<FTreeVisual*>(item.pVisual);
-				const float run_LOD = calcLOD(item.ssa, item.pVisual->vis.sphere.R);
-				RCache.LOD.set_LOD(run_LOD);
-				for (u32 done = 0; done < count; done += tree_instancing::instances_max)
-				{
-					const u32 n = _min(count - done, tree_instancing::instances_max);
-					void* data = nullptr;
-					RCache.get_ConstantDirect(tree_instancing::s_instances_name, n * FTreeVisual::instance_rows * sizeof(Fvector4),
-						&data, nullptr, nullptr);
-					if (!data)
-						break;
-					Fvector4* rows = (Fvector4*)data;
-					for (u32 i = 0; i < n; i++)
-						static_cast<FTreeVisual*>(queue[packet_index + done + i].item.pVisual)->write_instance(
-							rows + i * FTreeVisual::instance_rows);
-					first->render_instances(run_LOD, n);
-				}
-				packet_index = run_end - 1;
-				continue;
-			}
-#endif
-			float LOD = calcLOD(item.ssa, item.pVisual->vis.sphere.R);
-#ifdef USE_DX11
-			RCache.LOD.set_LOD(LOD);
-#endif
-#if defined(USE_DX10) || defined(USE_DX11)
-			if constexpr (BusMask)
-				bus_mask_apply(value);
-#endif
-			item.pVisual->Render(LOD);
-		}
-#ifdef USE_DX11
-		if (split_ps)
-			gpu_profiler::event_end();
-#endif
-
-=======
 			sort_render_queue(queue);
 		render_queue_range<BusMask>(commands, queue.data(), u32(queue.size()), i_phase, static_geometry);
->>>>>>> origin/dev-preformat
 		if (_clear)
 			queue.clear();
 	}
@@ -1095,15 +959,11 @@ void CDSGraphManager::r_dsgraph_render_hud()
 #if defined(USE_DX11) //  Redotix99: for 3D Shader Based Scopes 		
 	if (scope_3D_fake_enabled)
 	{
-<<<<<<< HEAD
 		// SSS 24's position upscale is skipped on frames without a 3DSS scope part (r4_ssfx_pos_skip)
 		extern u32 g_scope3d_frame;
 		if (!RGraph.mapScopeHUD.empty() || !RGraph.mapScopeCamAttached.empty())
 			g_scope3d_frame = Device.dwFrame;
-		RCache.set_RT(RImplementation.Target->rt_ssfx_temp->pRT, 3); // Render scope_3D to any buffer
-=======
 		cmd_list.set_RT(RImplementation.Target->rt_ssfx_temp->pRT, 3); // Render scope_3D to any buffer
->>>>>>> origin/dev-preformat
 
 		initializer.SetHudMode();
 		if (mask) r_dsgraph_render_hud_mask(RGraph.mapScopeHUD);
@@ -1652,25 +1512,16 @@ void CDSGraphManager::r_dsgraph_capture_dynamic(CObject* O, xr_vector<ISpatialSh
 	{
 		if (psDeviceFlags.test(rsDrawDynamic))
 		{
-<<<<<<< HEAD
-			// Traverse object database (unless r_dsgraph_prefetch_dynamic did)
-			if (m_dynamic_prefetched)
+			// A prepared empty result is a valid query, too (r2_mt_light_queries); r_dsgraph_prefetch_dynamic's too
+			if (candidates)
+			{
+				lstRenderables.swap(*candidates);
+				m_dynamic_prefetched = false;
+			}
+			else if (m_dynamic_prefetched)
 				m_dynamic_prefetched = false;
 			else
-				g_SpatialSpace->q_frustum
-				(
-					lstRenderables,
-					ISpatial_DB::O_ORDERED,
-					i_doptions,
-					i_frustum
-				);
-=======
-			// A prepared empty result is a valid query, too.
-			if (candidates)
-				lstRenderables.swap(*candidates);
-			else
 				g_SpatialSpace->q_frustum(lstRenderables, ISpatial_DB::O_ORDERED, i_doptions, i_frustum);
->>>>>>> origin/dev-preformat
 			if (dbg)
 			{
 				const u32 spatial_count = u32(lstRenderables.size());

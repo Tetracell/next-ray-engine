@@ -2,13 +2,13 @@
 #include "../../xrEngine/xr_object.h"
 #include "FBasicVisual.h"
 #include "SkeletonCustom.h"
-#include "light_smap_keep.h"
 
 extern int ps_r2_shadow_omnipart_vischeck;
 
-<<<<<<< HEAD
 #ifdef USE_DX11
-// Lamp shadow maps kept between frames, see light_smap_keep.h
+// Lamp shadow maps kept between frames, see light_smap_keep.h. NOT WIRED on the MT renderer merge: the upstream
+// local shadow pipeline (LocalShadowAtlas, retained command lists) replaced the loop it hooked into. The settings
+// stay so old user.ltx files load; r4_light_smap_keep has no effect here
 namespace light_smap_keep
 {
 	int ps_keep = 1;
@@ -413,7 +413,12 @@ namespace light_smap_keep
 		s_entries.clear();
 	}
 }
-=======
+#endif
+
+#ifdef USE_DX11
+int ps_r4_lights_parallel_query = 1; // unused with the MT renderer: r2_mt_light_queries does this now
+#endif
+
 static constexpr u32 StaticCacheWarmupFrames = 32;
 
 namespace
@@ -572,7 +577,6 @@ public:
 #if RENDER == R_R4
 #include "../../xrEngine/Fmesh.h"
 #include "../xrRenderPC_R4/r4_light_shadows.h"
->>>>>>> origin/dev-preformat
 #endif
 
 bool check_grass_shadow(light* L, CFrustum VB)
@@ -596,28 +600,8 @@ bool check_grass_shadow(light* L, CFrustum VB)
 	return true;
 }
 
-<<<<<<< HEAD
-// A lamp drawn with its decorative objects instead of the level's geometry
-static bool light_has_decor(light* L)
-{
-	for (int f = 0; f < 6; f++)
-		if (L->decor_object[f] && !L->decor_object[f]->getDestroy())
-			return true;
-	return false;
-}
-
-#ifdef USE_DX11
-int ps_r4_lights_parallel_query = 1; // lamps that don't move: their dynamic objects' spatial queries in parallel
-#endif
-
-void CRender::render_lights(light_Package& LP)
-=======
 void CRender::render_lights(CBackend& cmd_list, light_Package& LP)
->>>>>>> origin/dev-preformat
 {
-#ifdef USE_DX11
-	light_smap_keep::sweep();
-#endif
 	stats.ls_shadowed_in += (u32)LP.v_shadowed.size();
 	stats.ls_unshadowed_point_in += (u32)LP.v_point.size();
 	stats.ls_unshadowed_spot_in += (u32)LP.v_spot.size();
@@ -717,21 +701,6 @@ void CRender::render_lights(CBackend& cmd_list, light_Package& LP)
 		//	}
 		//	if (left_some_lights_that_doesn't cast shadows)
 		//		accumulate them
-<<<<<<< HEAD
-#ifdef USE_DX11
-		// Lamps that don't move (their static geometry is kept): the spatial queries of their dynamic objects in
-		// parallel, ahead of the loop below. Each fills its lamp's own list and only reads the spatial database
-		if (ps_r4_lights_parallel_query)
-		{
-			PROF_EVENT("Lights: parallel dynamic queries");
-			static xr_vector<light*> query;
-			query.clear();
-			for (light* L : LP.v_shadowed)
-				if (L->m_moving_frames >= 32u && !light_has_decor(L))
-					query.push_back(L);
-			xr_parallel_for(0u, u32(query.size()), [](u32 i) { query[i]->GMLight.r_dsgraph_prefetch_dynamic(); });
-		}
-=======
 		static xr_vector<light*> L_spot_s;
 		static LocalShadowQueries queries;
 		const bool parallel_queries = o.mt_calculate && ps_r2_mt_light_queries;
@@ -770,60 +739,22 @@ void CRender::render_lights(CBackend& cmd_list, light_Package& LP)
 		LocalShadowAtlas atlas(*this);
 		atlas.plan_package(LP.v_shadowed, StaticCacheWarmupFrames);
 		LocalSpotAccumulation spots(*this, L_spot_s);
->>>>>>> origin/dev-preformat
 #endif
 		while (!LP.v_shadowed.empty())
 		{
 			// if (has_spot_shadowed)
-<<<<<<< HEAD
-			static xr_vector<light*> L_spot_s;
-#ifdef USE_DX11
-			bool atlas_cleared = false;
-			const auto clear_atlas = [&]()
-			{
-				if (!atlas_cleared)
-				{
-					Target->phase_smap_spot_clear();
-					atlas_cleared = true;
-				}
-			};
-#endif
-=======
 			stats.s_used++;
->>>>>>> origin/dev-preformat
 			{
 #if defined(USE_DX10) || defined(USE_DX11)
 				PIX_EVENT(GENERATE_SHMAPS);
 #endif
 				// generate spot shadowmap
-<<<<<<< HEAD
-#ifndef USE_DX11
-				Target->phase_smap_spot_clear();
-#endif
-				xr_vector<light*>& source = LP.v_shadowed;
-				light* L = source.back();
-				u16			sid = L->vis.smap_ID;
-				while (!source.empty())
-				{
-					if (source.empty())		break;
-					L = source.back();
-					if (L->vis.smap_ID != sid)	break;
-					source.pop_back();
-#ifdef USE_DX11
-					L->m_smap_keep_srv = nullptr; // set below when its kept shadow map is used this frame
-#endif
-					// render
-					phase = PHASE_SMAP;
-#if defined(USE_DX10) || defined(USE_DX11)
-					PIX_EVENT(RENDER_SHADOWS);
-=======
 				Target->phase_smap_spot_clear(cmd_list);
 				xr_vector<light*>& source = LP.v_shadowed;
 				const u16 sid = source.back()->vis.smap_ID;
 #if RENDER == R_R4
 				const u32 atlas_size = atlas.begin(source, StaticCacheWarmupFrames);
 				spots.begin(atlas_size);
->>>>>>> origin/dev-preformat
 #endif
 				queries.begin(source, parallel_queries);
 				while (!source.empty() && source.back()->vis.smap_ID == sid)
@@ -899,110 +830,6 @@ void CRender::render_lights(CBackend& cmd_list, light_Package& LP)
 #endif
 								}
 							}
-<<<<<<< HEAD
-							L->GMLight.m_dynamic_prefetched = false;
-						}
-						else
-						{
-							if (L->m_moving_frames<32u)
-							{
-								L->GMLight.m_dynamic_prefetched = false; // moved since: queried after the traverse
-								L->GMLight.RGraph.clear_static<false>();
-								L->GMLight.i_static_trees = 0;
-								L->GMLight.traverse((CSector*)L->SpatialComponent->spatial.sector, L->X.S.frustum, L->position, L->X.S.combine);
-								L->GMLight.r_dsgraph_capture_static();
-								L->m_moving_frames++;
-								L->m_static_version++;
-							}
-							L->GMLight.r_dsgraph_capture_dynamic(L->ignore_object);
-						}
-					}
-
-					bool bDeffered_Shadows = L->GMLight.RGraph.mapStaticPasses[0][0].size() || L->GMLight.RGraph.mapDynamicPasses[0][0].size();
-					bool bForward_Shadows = L->GMLight.RGraph.mapStaticPasses[1][0].size() || L->GMLight.RGraph.mapDynamicPasses[1][0].size() || L->GMLight.RGraph.mapStaticSorted.Sorted.size() || L->GMLight.RGraph.mapDynamicSorted.Sorted.size();
-					if (bDeffered_Shadows || bForward_Shadows)
-					{
-						L_spot_s.push_back(L);
-#ifdef USE_DX11
-						// Kept shadow map (light_smap_keep): the lamp's own texture, drawn only when something changed
-						// dtSlots, not dtFS: dtFS is closed after load, so this was always false and kept lamps lost their grass shadows
-						const bool grass = !light_smap_keep::ps_keep_grass && Details && Details->dtSlots && check_grass_shadow(L, ViewBase) && L->flags.bShadow && !decorative_light;
-						bool keep_fresh = false;
-						if (light_smap_keep::entry* keep = light_smap_keep::get(L, decorative_light, bForward_Shadows, grass, keep_fresh))
-						{
-							if (keep->overlay)
-							{
-								// Static casters from the base texture (drawn again only when they change), then the
-								// dynamic ones on top
-								const u32 size = L->X.S.size;
-								if (!keep->base_valid || keep->base_version != L->m_static_version || memcmp(&keep->base_combine, &L->X.S.combine, sizeof(Fmatrix)))
-								{
-									Target->phase_smap_keep(keep->base_dsv, size);
-									RCache.set_xform_world(Fidentity);
-									RCache.set_xform_view(L->X.S.view);
-									RCache.set_xform_project(L->X.S.project);
-									L->GMLight.r_dsgraph_render_static(0, false);
-									keep->base_version = L->m_static_version;
-									keep->base_combine = L->X.S.combine;
-									keep->base_valid = true;
-								}
-								RCache.set_ZB(nullptr); // neither texture bound while copying
-								HW.pContext->CopyResource(keep->tex, keep->base_tex);
-								Target->phase_smap_keep(keep->dsv, size, false);
-								RCache.set_xform_world(Fidentity);
-								RCache.set_xform_view(L->X.S.view);
-								RCache.set_xform_project(L->X.S.project);
-								L->GMLight.r_dsgraph_render_dynamic(0, true);
-								light_smap_keep::filled(*keep, L);
-							}
-							else if (!keep_fresh)
-							{
-								Target->phase_smap_keep(keep->dsv, L->X.S.size);
-								RCache.set_xform_world(Fidentity);
-								RCache.set_xform_view(L->X.S.view);
-								RCache.set_xform_project(L->X.S.project);
-								L->GMLight.r_dsgraph_render_static(0, false);
-								L->GMLight.r_dsgraph_render_dynamic(0, true);
-								light_smap_keep::filled(*keep, L);
-							}
-							else
-								L->GMLight.RGraph.clear_dynamic<false>(); // its dynamic casters are in the kept map
-							L->m_smap_keep_srv = keep->srv;
-							L->X.S.transluent = FALSE;
-							continue;
-						}
-						clear_atlas();
-#endif
-						Target->phase_smap_spot(L);
-						RCache.set_xform_world(Fidentity);
-						RCache.set_xform_view(L->X.S.view);
-						RCache.set_xform_project(L->X.S.project);
-						L->GMLight.r_dsgraph_render_static(0, false);
-						L->GMLight.r_dsgraph_render_dynamic(0, true);
-						if (Details && Details->dtSlots && check_grass_shadow(L, ViewBase) && L->flags.bShadow && !decorative_light)
-						{
-							Details->fade_distance = -1; // Use light position to calc "fade"
-							Details->light_position.set(L->position);
-							Details->hw_Render(L);
-						}
-					
-						L->X.S.transluent = FALSE;
-						if (bForward_Shadows)
-						{
-							L->X.S.transluent = TRUE;
-							Target->phase_smap_spot_tsh(L);
-					
-							L->GMLight.r_dsgraph_render_static(1, false);
-							L->GMLight.r_dsgraph_render_dynamic(1, true);
-					
-							L->GMLight.r_dsgraph_render_sorted();			// strict-sorted geoms
-						}
-					}
-					else if (L->flags.bVolumetric && ps_r2_ls_flags.test(R2FLAG_VOLUMETRIC_LIGHTS))
-					{
-						L_spot_s.push_back(L);
-					}
-=======
 
 							L->X.S.transluent = bForward_Shadows;
 							if (bForward_Shadows)
@@ -1031,7 +858,6 @@ void CRender::render_lights(CBackend& cmd_list, light_Package& LP)
 #else
 					DSGraphPool.release_context(context_id);
 #endif
->>>>>>> origin/dev-preformat
 				}
 #if RENDER == R_R4
 				spots.finish_recording();
@@ -1069,16 +895,6 @@ void CRender::render_lights(CBackend& cmd_list, light_Package& LP)
 				stats.ls_shadowed_rendered += (u32)L_spot_s.size();
 				for (u32 cursor = 0; cursor < L_spot_s.size();)
 				{
-<<<<<<< HEAD
-#ifdef USE_DX11
-					// A volumetric light can reach accumulation with no caster draws.
-					if (!L->m_smap_keep_srv)
-						clear_atlas();
-					Target->smap_keep_bind(L);
-#endif
-					Target->accum_spot(L);
-					render_indirect(L);
-=======
 #if RENDER == R_R4
 					if (const u32 submitted = spots.submit_at(cmd_list, cursor))
 					{
@@ -1095,7 +911,6 @@ void CRender::render_lights(CBackend& cmd_list, light_Package& LP)
 					if (volume.draw)
 						Target->draw_spot_volume(cmd_list, L, volume.intensity);
 #else
->>>>>>> origin/dev-preformat
 					if (L->flags.bVolumetric && RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS))
 					{
 #ifdef USE_DX10
@@ -1106,11 +921,6 @@ void CRender::render_lights(CBackend& cmd_list, light_Package& LP)
 						else
 							Target->accum_volumetric(cmd_list, L);
 					}
-<<<<<<< HEAD
-#ifdef USE_DX11
-					Target->smap_keep_unbind(L);
-=======
->>>>>>> origin/dev-preformat
 #endif
 				}
 

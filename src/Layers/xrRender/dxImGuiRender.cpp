@@ -125,13 +125,8 @@ void dxImGuiRender::OnDeviceCreate(ImGuiContext* context)
     );
     ImGui::SetCurrentContext(context);
 
-<<<<<<< HEAD
-#if   defined(USE_DX11)
-    ImGui_ImplDX11_Init(HW.pDevice, HW.pContext);
-=======
 #if defined(USE_DX11)
     ImGui_ImplDX11_Init(HW.pDevice, HW.get_context(CHW::IMM_CTX_ID));
->>>>>>> origin/dev-preformat
 #elif defined(USE_DX10)
     ImGui_ImplDX10_Init(HW.pDevice);
 #else

@@ -201,18 +201,14 @@ typedef resptr_core<R_constant, resptr_base<R_constant>> ref_constant;
 class ECORE_API R_constant_setup
 {
 public:
-<<<<<<< HEAD
 	// The value it writes holds for a whole render (environment, camera, console values): set once per render per
 	// constant instead of at every shader change (r4_constants_per_frame, CBackend::set_Constants)
 	bool per_frame = false;
 
-	virtual void setup(R_constant* C) = 0;
-=======
 	virtual void setup(CBackend& cmd_list, R_constant* C) = 0;
 #ifdef USE_DX11
 	virtual bool early_local() const { return false; }
 #endif
->>>>>>> origin/dev-preformat
 
 	virtual ~R_constant_setup()
 	{

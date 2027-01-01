@@ -615,23 +615,11 @@ static void bus_target_clear(bus_target_slot& s)
 	if (s.spec.mips)
 	{
 		RCache.unbind_texture(&*s.cur->pTexture);
-<<<<<<< HEAD
-		{
-		HW.pContext->GenerateMips(s.cur->pTexture->get_SRView());
-		}
-		if (s.prev)
-		{
-			RCache.unbind_texture(&*s.prev->pTexture);
-			{
-			HW.pContext->GenerateMips(s.prev->pTexture->get_SRView());
-			}
-=======
 		HW.get_context(CHW::IMM_CTX_ID)->GenerateMips(s.cur->pTexture->get_SRView());
 		if (s.prev)
 		{
 			RCache.unbind_texture(&*s.prev->pTexture);
 			HW.get_context(CHW::IMM_CTX_ID)->GenerateMips(s.prev->pTexture->get_SRView());
->>>>>>> origin/dev-preformat
 		}
 	}
 	s.clears = ++bus_target_clear_serial;

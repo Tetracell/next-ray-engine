@@ -1412,10 +1412,6 @@ void DoAsyncScreenshot()
 }
 
 // Antglobes: Export Screenshot Func + variable resolution & encoding
-<<<<<<< HEAD
-#if   defined(USE_DX10) || defined(USE_DX11)
-=======
->>>>>>> origin/dev-preformat
 void CRender::TakeScreenshot(LPCSTR path, Fvector2 dimensions, DxEncoding encoding)
 {
 	if (!Device.b_is_Ready) return;

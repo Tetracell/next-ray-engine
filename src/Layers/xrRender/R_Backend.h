@@ -276,7 +276,6 @@ private:
 #endif
 
 public:
-<<<<<<< HEAD
 #ifdef USE_DX11
 	// Forgets that a texture is bound on any stage, so its next use binds its view again (the view changed in place)
 	void forget_texture(const CTexture* t)
@@ -289,10 +288,8 @@ public:
 		for (CTexture*& s : textures_cs) if (s == t) s = nullptr;
 	}
 #endif
-=======
 	void Invalidate();
 
->>>>>>> origin/dev-preformat
 	struct _stats
 	{
 		u32 polys;
@@ -586,9 +583,6 @@ public:
 #ifdef USE_DX11
     ICF void RenderInstancedIndexed(D3DPRIMITIVETYPE T, u32 baseV, u32 startV, u32 countV, u32 startI, u32 PC, u32 instanceCount, u32 startInstanceLocation);
 	ICF void Compute(UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ);
-<<<<<<< HEAD
-	ICF void ComputeIndirect(ID3DBuffer* args, UINT offset);
-=======
 	// A finished list owns its recording independently of the deferred context.
 	// Only the render thread executes it and merges its counters.
 	class CommandList
@@ -610,7 +604,6 @@ public:
 	void submit();
 	void discard();
 	ICF void ComputeIndirect(ID3D11Buffer* args, UINT offset);
->>>>>>> origin/dev-preformat
 #endif
 
 	// Device create / destroy / frame signaling

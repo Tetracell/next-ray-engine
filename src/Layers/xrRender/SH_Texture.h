@@ -105,12 +105,17 @@ public:
 	virtual ~CTexture();
 
 #if defined(USE_DX10) || defined(USE_DX11)
-<<<<<<< HEAD
-	ID3DShaderResourceView*				get_SRView() {return m_pSRView;}
+	ID3DShaderResourceView* get_SRView()
+	{
+#ifdef USE_DX11
+		directAccess.store(true, std::memory_order_relaxed);
+#endif
+		return m_pSRView;
+	}
 	// The view the texture binds, without ownership: a kept lamp shadow map in place of the atlas (light_smap_keep).
 	// The caller restores the texture's own view afterwards
 	void								set_SRView(ID3DShaderResourceView* v) { m_pSRView = v; }
-	void								apply_view(u32 stage) { Apply(stage); } // bind the current view on that stage
+	void								apply_view(CBackend& cmd_list, u32 stage) { Apply(cmd_list, stage); } // bind the current view on that stage
 	// Exchanges the resources and views of two render target textures of the same size and format (the post-process
 	// ping-pong, CRenderTarget::post_result); the backend's binding cache of both is cleared by the caller
 	void								surface_swap(CTexture& other)
@@ -126,14 +131,6 @@ public:
 		m_header_size.store(other.m_header_size.load(std::memory_order_relaxed), std::memory_order_relaxed);
 		other.m_header_size.store(size, std::memory_order_relaxed);
 #endif
-=======
-	ID3DShaderResourceView* get_SRView()
-	{
-#ifdef USE_DX11
-		directAccess.store(true, std::memory_order_relaxed);
-#endif
-		return m_pSRView;
->>>>>>> origin/dev-preformat
 	}
 	void								view_set(ID3DBaseTexture* surf, ID3DShaderResourceView* view);
 #endif	//	USE_DX10

@@ -37,16 +37,12 @@ public:
 	ID3DDepthStencilView*	pZRT;
 
 #ifdef USE_DX11
-<<<<<<< HEAD
-	ID3DUnorderedAccessView*	pUAView;
-=======
 	ID3DDepthStencilView* pZRTContexts[RenderContext::ContextCount]{};
 	ID3DDepthStencilView* dsv_all;
 	xr_vector<ID3DDepthStencilView*> dsv_per_slice;
 	ID3D11UnorderedAccessView*	pUAView;
 	bool useUAV;
 	u32 n_slices;
->>>>>>> origin/dev-preformat
 #endif
 
 #endif	//	USE_DX10
