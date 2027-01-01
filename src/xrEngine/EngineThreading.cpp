@@ -79,10 +79,12 @@ void XRay::Engine::PreRenderPostTransformsThread()
 struct SpatialSnapshot
 {
 	ISpatialShared ptr;
-    IKinematics* pKin;
-    float distSq;
+	IRenderable* pRenderable;
+	IKinematics* pKin;
+	float distSq;
 
-    SpatialSnapshot(ISpatialShared _ptr, IKinematics* _pKin, float _distSq) : ptr(_ptr), pKin(_pKin), distSq(_distSq) {};
+	SpatialSnapshot(ISpatialShared _ptr, IRenderable* _pRenderable, IKinematics* _pKin, float _distSq) :
+		ptr(_ptr), pRenderable(_pRenderable), pKin(_pKin), distSq(_distSq) {};
 };
 void XRay::Engine::CalculateBonesThread()
 {
@@ -114,12 +116,12 @@ void XRay::Engine::CalculateBonesThread()
 	static xr_vector<SpatialSnapshot> spatialsSnapshot;
 	spatialsSnapshot.clear();
 	{
-		for (ISpatialShared spatial : spatials)
+		for (const ISpatialShared& spatial : spatials)
 		{
 			if (!spatial)
 				continue;
 
-            float distSq = Device.vCameraPosition_saved.distance_to_sqr(spatial->spatial.sphere.P);
+			float distSq = Device.vCameraPosition_saved.distance_to_sqr(spatial->spatial.sphere.P);
 			if (!ViewBase.testSphere_dirty(spatial->spatial.sphere.P, spatial->spatial.sphere.R))
 			{
 				if (distSq > 62500.f)//250 m
@@ -128,22 +130,22 @@ void XRay::Engine::CalculateBonesThread()
 				
 			spatial->spatial_updatesector();
 
-            if
-            (
-                (spatial->spatial.type & (STYPE_PARTICLE | STYPE_LIGHTSOURCE)) ||
-                !(spatial->spatial.type & (STYPE_RENDERABLE | STYPE_RENDERABLESHADOW))
-            )
-                continue;
+			if
+			(
+				(spatial->spatial.type & (STYPE_PARTICLE | STYPE_LIGHTSOURCE)) ||
+				!(spatial->spatial.type & (STYPE_RENDERABLE | STYPE_RENDERABLESHADOW))
+			)
+				continue;
 
-            auto renderable = spatial->dcast_Renderable();
-            if (!(renderable && renderable->renderable.visual))
-                continue;
+			auto renderable = spatial->dcast_Renderable();
+			if (!(renderable && renderable->renderable.visual))
+				continue;
 
-            IKinematics* pKin = renderable->renderable.visual->dcast_PKinematics();
-            if (!pKin)
-                continue;
+			IKinematics* pKin = renderable->renderable.visual->dcast_PKinematics();
+			if (!pKin)
+				continue;
 
-			spatialsSnapshot.emplace_back(spatial, pKin, distSq);
+			spatialsSnapshot.emplace_back(spatial, renderable, pKin, distSq);
 		}
 	}
 
@@ -156,7 +158,11 @@ void XRay::Engine::CalculateBonesThread()
 	if (!mt_calc_bones_parallel || spatialsSnapshot.size() < 4)
 	{
 		for (const auto& snapshot : spatialsSnapshot)
+		{
+			// renderable_lock: the MT renderer's workers calculate the bones of objects they gather (renderable_Render_safed)
+			xrCriticalSectionGuard guard(&snapshot.pRenderable->renderable_lock);
 			snapshot.pKin->CalculateBones(TRUE);
+		}
 		return;
 	}
 
@@ -165,7 +171,10 @@ void XRay::Engine::CalculateBonesThread()
 	{
 		PROF_EVENT("CalculateBones: tracks");
 		for (const auto& snapshot : spatialsSnapshot)
+		{
+			xrCriticalSectionGuard guard(&snapshot.pRenderable->renderable_lock);
 			snapshot.pKin->CalculateTracks();
+		}
 	}
 	// Then the bones of the models on all cores. A model's bones are its own state, calculated under its own lock;
 	// the bone callbacks (head and aim turning, ragdolls, attachments) read their own object only. The update
@@ -173,12 +182,19 @@ void XRay::Engine::CalculateBonesThread()
 	// on two threads froze the game), so they run afterwards one model after another, as before
 	{
 		PROF_EVENT("CalculateBones: bones");
-		xr_parallel_for(0u, u32(spatialsSnapshot.size()), [](u32 i) { spatialsSnapshot[i].pKin->CalculateBones_HoldCallback(TRUE); });
+		xr_parallel_for(0u, u32(spatialsSnapshot.size()), [](u32 i)
+		{
+			xrCriticalSectionGuard guard(&spatialsSnapshot[i].pRenderable->renderable_lock);
+			spatialsSnapshot[i].pKin->CalculateBones_HoldCallback(TRUE);
+		});
 	}
 	{
 		PROF_EVENT("CalculateBones: callbacks");
 		for (const auto& snapshot : spatialsSnapshot)
+		{
+			xrCriticalSectionGuard guard(&snapshot.pRenderable->renderable_lock);
 			snapshot.pKin->CalculateBones_RunCallback();
+		}
 	}
 }
 
@@ -268,18 +284,39 @@ void XRay::Engine::GameThread()
     {
         PROF_EVENT("seqLuaGC", PROF_CAT(Script));
         mt_timed t(mt_t_lua_gc);
+        Device.LuaGCFrameStart.store(CPU::QPC(), std::memory_order_relaxed);
         // Do at least once
         do
         {
             PROF_EVENT("LuaGC step", PROF_CAT(Script));
             Device.LuaGCCount++;
-            if (Device.LuaGC() == 1) // 1 informs that GC cycle is complete
+            const u64 stepStart = CPU::QPC();
+            const int gcComplete = Device.LuaGC();
+            const u64 stepCost = CPU::QPC() - stepStart;
+            const u64 previousStepCost = Device.LuaGCStepCost;
+            const u64 averageStepCost = previousStepCost
+                ? (previousStepCost * 3 + stepCost) / 4
+                : stepCost;
+            Device.LuaGCStepCost = averageStepCost;
+
+            if (gcComplete == 1) // 1 informs that GC cycle is complete
             {
                 Device.LuaGCDone = true;
                 break;
             }
 
-        } while (Device.isRendering && Device.LuaGCCount < psLua_ParallelGC_CallAmount);
+            if (!Device.isRendering.load(std::memory_order_relaxed) || Device.LuaGCCount >= psLua_ParallelGC_CallAmount)
+                break;
+
+            const u64 renderDuration = Device.LuaGCRenderDuration.load(std::memory_order_relaxed);
+            const u64 frameStart = Device.LuaGCFrameStart.load(std::memory_order_relaxed);
+            const u64 elapsed = CPU::QPC() - frameStart;
+            const u64 remaining = renderDuration > elapsed ? renderDuration - elapsed : 0;
+            const u64 predictedStepCost = (stepCost > averageStepCost ? stepCost : averageStepCost);
+            if (remaining <= predictedStepCost + predictedStepCost / 4)
+                break;
+
+        } while (true);
     };
     if (psLua_ParallelGC && Device.LuaGC)
         Device.secondary_tasks.run(LuaGC);

@@ -20,7 +20,8 @@ protected:
 	_5color c_bias;
 	Fmatrix xform;
 public:
-	virtual void Render(float LOD); // LOD - Level Of Detail  [0.0f - min, 1.0f - max], Ignored
+	static void update_wind();
+	virtual void Render(CBackend& cmd_list, float LOD, u32 phase); // LOD - Level Of Detail  [0.0f - min, 1.0f - max], Ignored
 	virtual void Load(LPCSTR N, IReader* data, u32 dwFlags);
 	virtual void Copy(dxRender_Visual* pFrom);
 	virtual void Release();
@@ -50,11 +51,15 @@ public:
 	FTreeVisual_ST(void);
 	virtual ~FTreeVisual_ST(void);
 
+<<<<<<< HEAD
 	virtual void Render(float LOD); // LOD - Level Of Detail  [0.0f - min, 1.0f - max], Ignored
 #ifdef USE_DX11
 	virtual u64 instance_key(float LOD);
 	virtual void render_instances(float LOD, u32 count);
 #endif
+=======
+	virtual void Render(CBackend& cmd_list, float LOD, u32 phase); // LOD - Level Of Detail  [0.0f - min, 1.0f - max], Ignored
+>>>>>>> origin/dev-preformat
 	virtual void Load(LPCSTR N, IReader* data, u32 dwFlags);
 	virtual void Copy(dxRender_Visual* pFrom);
 	virtual void Release();
@@ -73,11 +78,15 @@ public:
 	FTreeVisual_PM(void);
 	virtual ~FTreeVisual_PM(void);
 
+<<<<<<< HEAD
 	virtual void Render(float LOD); // LOD - Level Of Detail  [0.0f - min, 1.0f - max], Ignored
 #ifdef USE_DX11
 	virtual u64 instance_key(float LOD);
 	virtual void render_instances(float LOD, u32 count);
 #endif
+=======
+	virtual void Render(CBackend& cmd_list, float LOD, u32 phase); // LOD - Level Of Detail  [0.0f - min, 1.0f - max], Ignored
+>>>>>>> origin/dev-preformat
 	virtual void Load(LPCSTR N, IReader* data, u32 dwFlags);
 	virtual void Copy(dxRender_Visual* pFrom);
 	virtual void Release();

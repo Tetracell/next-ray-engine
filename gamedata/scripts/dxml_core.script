@@ -460,7 +460,6 @@ function xml_object(xml_file_name, xml_string, xml_table)
 			if p and p[1] ~= arg.name then return end
 		end
 		local el = self:getElement(v)
-		if not el then return end
 
 		for key, value in pairs(el) do
 			if arg[key] then

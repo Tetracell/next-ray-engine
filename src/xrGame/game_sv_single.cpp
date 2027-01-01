@@ -365,5 +365,7 @@ void game_sv_Single::restart_simulator(LPCSTR saved_game_name)
 	g_pGamePersistent->LoadTitle();
 	extern int g_precache_frames;
 	Device.PreCache(g_precache_frames, true, true);
+	// Objects go online now as in a full load, since the scheduler never runs while the game clock is frozen
+	sls_default();
 	pApp->LoadEnd();
 }

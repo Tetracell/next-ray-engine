@@ -60,6 +60,9 @@ public:
 	void residency(u32 now);
 #endif
 private:
+#ifdef USE_DX11
+	shared_str skyName;
+#endif
 	ref_texture sky_texture;
 	ref_texture sky_texture_env;
 	ref_texture clouds_texture;

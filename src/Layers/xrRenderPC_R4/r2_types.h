@@ -1,4 +1,5 @@
 #pragma once
+<<<<<<< HEAD
 
 
 // r3xx code-path (MRT)
@@ -211,3 +212,6 @@ IC float u_diffuse2s(float x, float y, float z)
 }
 
 IC float u_diffuse2s(Fvector3& c) { return u_diffuse2s(c.x, c.y, c.z); }
+=======
+#include "../xrRender/r2_types.h"
+>>>>>>> origin/dev-preformat

@@ -92,14 +92,20 @@ dxRender_Visual* CModelPool::Instance_Create(u32 type)
 	return V;
 }
 
-dxRender_Visual* CModelPool::Instance_Duplicate(dxRender_Visual* V)
+dxRender_Visual* CModelPool::Instance_Duplicate(dxRender_Visual* V, bool add_ref)
 {
 	R_ASSERT(V);
 	dxRender_Visual* N = Instance_Create(V->Type);
 	N->Copy(V);
 	N->Spawn();
+	if (!add_ref)
+		return N;
 	{
+<<<<<<< HEAD
 		// inc ref counter: refs++ is not atomic, so take the lock exclusively
+=======
+		// inc ref counter
+>>>>>>> origin/dev-preformat
 		xrSRWLockGuard g(ModelsLock);
 		auto it = std::lower_bound(Models.begin(), Models.end(), V, std::less<>{});
 		if (it != Models.end() && it->model == V)
@@ -191,33 +197,43 @@ dxRender_Visual* CModelPool::Instance_Register(LPCSTR N, dxRender_Visual* V)
 {
 	// Registration
 	shared_str S(N);
-	xrSRWLockGuard g(ModelsLock);
-
-	// Double-check for duplicate model
-	for (auto& M : Models)
+	dxRender_Visual* existing = nullptr;
 	{
-		if (M.name == S)
+		xrSRWLockGuard g(ModelsLock);
+
+		// Double-check for duplicate model
+		for (auto& M : Models)
 		{
-			// Increment the reference count
-			M.refs++;
+			if (M.name == S)
+			{
+				// Increment the reference count
+				M.refs++;
+				existing = M.model;
+				break;
+			}
+		}
 
-			// Destroy the redundant one we just loaded
-			V->Release();
-			xr_delete(V);
+		if (!existing)
+		{
+			// The new base holds the caller's reference
+			ModelDef M;
+			M.name = S;
+			M.model = V;
+			M.refs = 1;
 
-			// Return the existing model
-			return M.model;
+			auto it = std::lower_bound(Models.begin(), Models.end(), V, std::less<>{});
+			Models.insert(it, std::move(M));
+
+			return V;
 		}
 	}
 
-	ModelDef M;
-	M.name = S;
-	M.model = V;
+	// Destroy the redundant one we just loaded after unlocking since its child deletes take PoolLock
+	V->Release();
+	xr_delete(V);
 
-	auto it = std::lower_bound(Models.begin(), Models.end(), V, std::less<>{});
-	Models.insert(it, std::move(M));
-
-	return V;
+	// Return the existing model
+	return existing;
 }
 
 
@@ -304,17 +320,19 @@ CModelPool::~CModelPool()
 	xr_delete(g_pMotionsContainer);
 }
 
-dxRender_Visual* CModelPool::Instance_Find(LPCSTR N)
+dxRender_Visual* CModelPool::Instance_Find(LPCSTR N, bool add_ref)
 {
 	shared_str S(N);
 	dxRender_Visual* Model = 0;
-	xrSRWLockGuard g(ModelsLock, true);
+	xrSRWLockGuard g(ModelsLock, !add_ref);
 
 	for (auto& M : Models)
 	{
 		if (S == M.name)
 		{
 			Model = M.model;
+			if (add_ref)
+				M.refs++;
 			break;
 		}
 	}
@@ -356,7 +374,8 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert
 	else
 	{
 		// 1. Search for already loaded model (reference, base model)
-		dxRender_Visual* Base = Instance_Find(low_name);
+		// The find and the load both take the base reference so no discard frees it before the copy
+		dxRender_Visual* Base = Instance_Find(low_name, true);
 
 		if (0 == Base)
 		{
@@ -364,6 +383,7 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert
 			allow_children_scope_t allow(FALSE);
 			if (data) Base = Instance_Load(low_name, data, TRUE);
 			else Base = Instance_Load(low_name, TRUE, assert);
+			t_allow_children_duplicate = TRUE;
 			if (!Base)
 			{
 				// If not found and assert is false, return nullptr
@@ -374,7 +394,7 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert
 #endif
 		}
 		// 3. If found - return (cloned) reference
-		dxRender_Visual* Model = Instance_Duplicate(Base);
+		dxRender_Visual* Model = Instance_Duplicate(Base, false);
 		{
 			xrCriticalSectionGuard pool_guard(&PoolLock);
 			Registry.insert(mk_pair(Model, low_name));
@@ -392,7 +412,8 @@ dxRender_Visual* CModelPool::CreateChild(LPCSTR name, IReader* data)
 	if (strext(low_name)) *strext(low_name) = 0;
 
 	// 1. Search for already loaded model
-	dxRender_Visual* Base = Instance_Find(low_name);
+	// A duplicating find takes the base reference before the copy
+	dxRender_Visual* Base = Instance_Find(low_name, t_allow_children_duplicate != FALSE);
 	//.	if (0==Base) Base	 	= Instance_Load(name,data,FALSE);
 	if (0 == Base)
 	{
@@ -400,7 +421,7 @@ dxRender_Visual* CModelPool::CreateChild(LPCSTR name, IReader* data)
 		else Base = Instance_Load(low_name,FALSE);
 	}
 
-	dxRender_Visual* Model = t_allow_children_duplicate ? Instance_Duplicate(Base) : Base;
+	dxRender_Visual* Model = t_allow_children_duplicate ? Instance_Duplicate(Base, false) : Base;
 	return Model;
 }
 
@@ -783,7 +804,7 @@ void 	CModelPool::Render(dxRender_Visual* m_pVisual, const Fmatrix& mTransform, 
 		        if (_IsValidShader(pV->m_lod,priority,strictB2F)){
 	                RCache.set_Shader		(pV->m_lod->shader?pV->m_lod->shader:EDevice.m_WireShader);
     	            RCache.set_xform_world	(mTransform);
-        	        pV->m_lod->Render		(1.f);
+					pV->m_lod->Render		(RCache, 1.f, CRender::PHASE_NORMAL);
                 }
             }else{
                 I = pV->children.begin		();
@@ -792,7 +813,7 @@ void 	CModelPool::Render(dxRender_Visual* m_pVisual, const Fmatrix& mTransform, 
                     if (_IsValidShader(*I,priority,strictB2F)){
                         RCache.set_Shader		((*I)->shader?(*I)->shader:EDevice.m_WireShader);
                         RCache.set_xform_world	(mTransform);
-                        (*I)->Render		 	(m_fLOD);
+                        (*I)->Render		 	(RCache, m_fLOD, CRender::PHASE_NORMAL);
                     }
                 }
             }
@@ -807,7 +828,7 @@ void 	CModelPool::Render(dxRender_Visual* m_pVisual, const Fmatrix& mTransform, 
 		        if (_IsValidShader(*I,priority,strictB2F)){
 	                RCache.set_Shader		((*I)->shader?(*I)->shader:EDevice.m_WireShader);
     	            RCache.set_xform_world	(mTransform);
-        	        (*I)->Render		 	(m_fLOD);
+					(*I)->Render		 	(RCache, m_fLOD, CRender::PHASE_NORMAL);
                 }
             }
         }
@@ -831,7 +852,7 @@ void 	CModelPool::Render(dxRender_Visual* m_pVisual, const Fmatrix& mTransform, 
             if (_IsValidShader(m_pVisual,priority,strictB2F)){
                 RCache.set_Shader			(m_pVisual->shader?m_pVisual->shader:EDevice.m_WireShader);
                 RCache.set_xform_world		(mTransform);
-                m_pVisual->Render		 	(m_fLOD);
+                m_pVisual->Render		 	(RCache, m_fLOD, CRender::PHASE_NORMAL);
             }
         }
     }break;
@@ -840,7 +861,7 @@ void 	CModelPool::Render(dxRender_Visual* m_pVisual, const Fmatrix& mTransform, 
             if (_IsValidShader(m_pVisual,priority,strictB2F)){
                 RCache.set_Shader			(m_pVisual->shader?m_pVisual->shader:EDevice.m_WireShader);
                 RCache.set_xform_world		(mTransform);
-                m_pVisual->Render		 	(m_fLOD);
+                m_pVisual->Render		 	(RCache, m_fLOD, CRender::PHASE_NORMAL);
             }
         }
         break;

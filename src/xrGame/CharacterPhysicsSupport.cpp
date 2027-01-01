@@ -1074,6 +1074,7 @@ void CCharacterPhysicsSupport::AddActiveWeaponCollision()
 	CPhysicsShell* weapon_shell = P_build_Shell(&active_weapon_item->object(), true, (BONE_P_MAP*)(0), true);
 	if (!weapon_shell)
 		return;
+	active_weapon_item->object().scale_physic_shell(weapon_shell);
 
 	if (!m_pPhysicsShell)
 	{

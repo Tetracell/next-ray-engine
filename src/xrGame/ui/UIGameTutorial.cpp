@@ -97,6 +97,7 @@ CUISequencer::CUISequencer()
 {
 	m_flags.zero();
 	m_name = "invalid";
+	m_replay_id = 0;
 }
 
 extern BOOL g_bootComplete;
@@ -202,6 +203,8 @@ void CUISequencer::Start(LPCSTR tutor_name)
 
 	if (m_start_lua_function.size())
 		CallFunction(m_start_lua_function);
+
+	m_flags.set(etsStarted, TRUE);
 }
 
 CUISequenceItem* CUISequencer::GetNextItem()
@@ -365,8 +368,10 @@ IInputReceiver* CUISequencer::ForwardTarget()
 
 	IInputReceiver* ir = pInput->ReceiverBelow(this);
 
-	// start_tutorial() keeps the tutorial it replaced in g_tutorial2 until the next frame: skip it
-	if (g_tutorial2 && ir == g_tutorial2)
+	// start_tutorial() keeps the tutorial it replaced in g_tutorial2 until the next frame: skip it,
+	// but only once Start() has returned, as start_tutorial() always did. Until then (capture replay,
+	// focus changes from the start script), input still goes through it.
+	if (m_flags.test(etsStarted) && g_tutorial2 && ir == g_tutorial2)
 		ir = pInput->ReceiverBelow(ir);
 
 	return ir;
@@ -468,35 +473,75 @@ void CUISequencer::IR_OnKeyboardPress(int dik)
 		ir->IR_OnKeyboardPress(dik);
 }
 
+// Actions whose held keys are replayed as presses when input moves to another receiver
+static bool IsReplayedHeldAction(EGameActions action)
+{
+	switch (action)
+	{
+	case kFWD:
+	case kBACK:
+	case kL_STRAFE:
+	case kR_STRAFE:
+	case kLEFT:
+	case kRIGHT:
+	case kUP:
+	case kDOWN:
+	case kCROUCH:
+	case kACCEL:
+	case kL_LOOKOUT:
+	case kR_LOOKOUT:
+	case kWPN_FIRE:
+		return true;
+	default:
+		return false;
+	}
+}
+
+// Checked before each replayed press: the scripts the previous press ran may have moved input away from
+// the sequencer (IR_OnActivate replays the held keys when it gets the top back) or started a newer replay
+// that already sent them (e.g. by showing then hiding the console).
+bool CUISequencer::ReplayInterrupted(u32 replay_id)
+{
+	return pInput->CurrentIR() != this || m_replay_id != replay_id;
+}
+
 void CUISequencer::IR_OnActivate()
 {
 	if (!pInput) return;
-	int i;
-	for (i = 0; i < CInput::COUNT_KB_BUTTONS; i++)
+
+	const u32 replay_id = ++m_replay_id;
+	for (int i = 0; i < CInput::COUNT_KB_BUTTONS; i++)
 	{
-		if (IR_GetKeyState(i))
-		{
-			EGameActions action = get_binded_action(i);
-			switch (action)
-			{
-			case kFWD:
-			case kBACK:
-			case kL_STRAFE:
-			case kR_STRAFE:
-			case kLEFT:
-			case kRIGHT:
-			case kUP:
-			case kDOWN:
-			case kCROUCH:
-			case kACCEL:
-			case kL_LOOKOUT:
-			case kR_LOOKOUT:
-			case kWPN_FIRE:
-				{
-					IR_OnKeyboardPress(i);
-				}
-				break;
-			};
-		};
+		if (!IR_GetKeyState(i) || !IsReplayedHeldAction(get_binded_action(i)))
+			continue;
+
+		if (ReplayInterrupted(replay_id))
+			return;
+
+		IR_OnKeyboardPress(i);
+	}
+}
+
+// When the receiver input was forwarded to leaves the stack from under the sequencer, nothing activates
+// the next one down while the sequencer stays on top: replay the held keys it never got the press of.
+void CUISequencer::IR_OnReleasedBelow(IInputReceiver* p)
+{
+	if (m_flags.test(etsStarted) && p == g_tutorial2)
+		return; // it was already skipped: the forward target does not change
+
+	const u32 replay_id = ++m_replay_id;
+	for (int i = 0; i < CInput::COUNT_KB_BUTTONS; i++)
+	{
+		if (!IR_GetKeyState(i) || !IsReplayedHeldAction(get_binded_action(i)))
+			continue;
+
+		if (m_sequencer_items.size() && !m_sequencer_items.front()->AllowKey(i))
+			continue;
+
+		if (ReplayInterrupted(replay_id))
+			return;
+
+		if (IInputReceiver* ir = ForwardTarget())
+			ir->IR_OnKeyboardPress(i);
 	}
 }

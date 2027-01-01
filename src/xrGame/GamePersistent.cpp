@@ -138,6 +138,8 @@ CGamePersistent::CGamePersistent(void)
 	}
 
 	eQuickLoad = Engine.Event.Handler_Attach("Game:QuickLoad", this);
+	eReloadHud = Engine.Event.Handler_Attach("Game:ReloadHud", this);
+	eReloadLanguage = Engine.Event.Handler_Attach("Game:ReloadLanguage", this);
 	Fvector3* DofValue = Console->GetFVectorPtr("r2_dof");
 	SetBaseDof(*DofValue);
 
@@ -150,6 +152,8 @@ CGamePersistent::~CGamePersistent(void)
 	Device.seqFrame.Remove(this);
 	Engine.Event.Handler_Detach(eDemoStart, this);
 	Engine.Event.Handler_Detach(eQuickLoad, this);
+	Engine.Event.Handler_Detach(eReloadHud, this);
+	Engine.Event.Handler_Detach(eReloadLanguage, this);
 }
 
 void CGamePersistent::RegisterModel(IRenderVisual* V)
@@ -925,6 +929,7 @@ void CGamePersistent::ImGui_OnShow(bool show)
 #include "UIGameCustom.h"
 #include "ui/UIMainIngameWnd.h"
 #include "ui/UIPdaWnd.h"
+#include "string_table.h"
 
 void CGamePersistent::OnEvent(EVENT E, u64 P1, u64 P2)
 {
@@ -965,6 +970,15 @@ void CGamePersistent::OnEvent(EVENT E, u64 P1, u64 P2)
 		Console->Execute(cmd);
 		xr_free(demo);
 		uTime2Change = Device.TimerAsync() + u32(P2) * 1000;
+	}
+	else if (E == eReloadHud)
+	{
+		if (CurrentGameUI())
+			g_hud->OnScreenResolutionChanged();
+	}
+	else if (E == eReloadLanguage)
+	{
+		CStringTable().ReloadLanguage();
 	}
 }
 
@@ -1044,7 +1058,6 @@ void CGamePersistent::OnRenderPPUI_PP()
 	MainMenu()->OnRenderPPUI_PP();
 }
 
-#include "string_table.h"
 #include "../xrEngine/x_ray.h"
 
 void CGamePersistent::LoadTitle(bool change_tip, shared_str map_name)
@@ -1159,6 +1172,12 @@ void CGamePersistent::OnSectorChanged(int sector)
 {
 	if (CurrentGameUI())
 		CurrentGameUI()->UIMainIngameWnd->OnSectorChanged(sector);
+}
+
+void CGamePersistent::OnFrameSkipped()
+{
+	if (!g_dedicated_server)
+		UI().Font().pFontDI->Clear();
 }
 
 void CGamePersistent::OnAssetsChanged()

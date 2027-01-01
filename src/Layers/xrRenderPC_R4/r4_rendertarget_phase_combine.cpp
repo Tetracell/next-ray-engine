@@ -33,7 +33,8 @@ void CRenderTarget::DoAsyncScreenshot()
 		ID3DTexture2D* pBuffer;
 		hr = HW.m_pSwapChain->GetBuffer(0, __uuidof( ID3D10Texture2D), (LPVOID*)&pBuffer);
 		// TODO: this won't work in DX11 with HDR due to texture format incompat
-		HW.pContext->CopyResource(t_ss_async, pBuffer);
+		HW.get_context(CHW::IMM_CTX_ID)->CopyResource(t_ss_async, pBuffer);
+		_RELEASE(pBuffer);
 
 
 		RImplementation.m_bMakeAsyncSS = false;
@@ -118,8 +119,8 @@ void CRenderTarget::phase_combine()
 			{
 				PIX_EVENT(combine_clear_ssfx);
 				FLOAT ColorRGBA[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-				HW.pContext->ClearRenderTargetView(rt_ssfx_temp->pRT, ColorRGBA);
-				HW.pContext->ClearRenderTargetView(rt_ssfx_temp2->pRT, ColorRGBA);
+				HW.get_context(CHW::IMM_CTX_ID)->ClearRenderTargetView(rt_ssfx_temp->pRT, ColorRGBA);
+				HW.get_context(CHW::IMM_CTX_ID)->ClearRenderTargetView(rt_ssfx_temp2->pRT, ColorRGBA);
 			}
 
 			if (RImplementation.o.ssfx_ao && ps_ssfx_ao.y > 0)
@@ -142,16 +143,16 @@ void CRenderTarget::phase_combine()
 	if (!RImplementation.o.dx10_msaa)
 	{
 		PIX_EVENT(combine_clear_generic);
-		HW.pContext->ClearRenderTargetView(rt_Generic_0->pRT, ColorRGBA);
-		HW.pContext->ClearRenderTargetView(rt_Generic_1->pRT, ColorRGBA);
-		u_setrt(rt_Generic_0, rt_Generic_1, rt_Heat, HW.pBaseZB);	//--DSR-- HeatVision
+		HW.get_context(CHW::IMM_CTX_ID)->ClearRenderTargetView(rt_Generic_0->pRT, ColorRGBA);
+		HW.get_context(CHW::IMM_CTX_ID)->ClearRenderTargetView(rt_Generic_1->pRT, ColorRGBA);
+		u_setrt(RCache, rt_Generic_0, rt_Generic_1, rt_Heat, HW.pBaseZB);	//--DSR-- HeatVision
 	}
 	else
 	{
 		PIX_EVENT(combine_clear_generic_msaa);
-		HW.pContext->ClearRenderTargetView(rt_Generic_0_r->pRT, ColorRGBA);
-		HW.pContext->ClearRenderTargetView(rt_Generic_1_r->pRT, ColorRGBA);
-		u_setrt(rt_Generic_0_r, rt_Generic_1_r, rt_Heat, RImplementation.Target->rt_MSAADepth->pZRT);	//--DSR-- HeatVision
+		HW.get_context(CHW::IMM_CTX_ID)->ClearRenderTargetView(rt_Generic_0_r->pRT, ColorRGBA);
+		HW.get_context(CHW::IMM_CTX_ID)->ClearRenderTargetView(rt_Generic_1_r->pRT, ColorRGBA);
+		u_setrt(RCache, rt_Generic_0_r, rt_Generic_1_r, rt_Heat, RImplementation.Target->rt_MSAADepth->pZRT);	//--DSR-- HeatVision
 	}
 	RCache.set_CullMode(CULL_NONE);
 	RCache.set_Stencil(FALSE);
@@ -182,7 +183,7 @@ void CRenderTarget::phase_combine()
 	RCache.set_Stencil(TRUE, D3DCMP_LESSEQUAL, 0x01, 0xff, 0x00); // stencil should be >= 1
 	if (RImplementation.o.nvstencil)
 	{
-		u_stencil_optimize(CRenderTarget::SO_Combine);
+		u_stencil_optimize(RCache, CRenderTarget::SO_Combine);
 		RCache.set_ColorWriteEnable();
 	}
 	//}
@@ -259,7 +260,7 @@ void CRenderTarget::phase_combine()
 		//p1.set						((_w+.5f)/_w, (_h+.5f)/_h );
 
 		// Fill vertex buffer
-		Fvector4* pv				= (Fvector4*)	RCache.Vertex.Lock	(4,g_combine_VP->vb_stride,Offset);
+		Fvector4* pv				= (Fvector4*)	dxRenderDeviceRender::Instance().Vertex.Lock	(4,g_combine_VP->vb_stride,Offset);
 		//pv->set						(hclip(EPS,		_w),	hclip(_h+EPS,	_h),	p0.x, p1.y);	pv++;
 		//pv->set						(hclip(EPS,		_w),	hclip(EPS,		_h),	p0.x, p0.y);	pv++;
 		//pv->set						(hclip(_w+EPS,	_w),	hclip(_h+EPS,	_h),	p1.x, p1.y);	pv++;
@@ -268,7 +269,7 @@ void CRenderTarget::phase_combine()
 		pv->set						(-1,	-1,	0, 0);	pv++;
 		pv->set						(1,		1,	1, 1);	pv++;
 		pv->set						(1,		-1,	1, 0);	pv++;
-		RCache.Vertex.Unlock		(4,g_combine_VP->vb_stride);
+		dxRenderDeviceRender::Instance().Vertex.Unlock		(4,g_combine_VP->vb_stride);
 		*/
 
 		// Fill VB
@@ -276,7 +277,7 @@ void CRenderTarget::phase_combine()
 		float scale_Y = float(Device.dwHeight) / float(TEX_jitter);
 
 		// Fill vertex buffer
-		FVF::TL* pv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, Offset);
+		FVF::TL* pv = (FVF::TL*)dxRenderDeviceRender::Instance().Vertex.Lock(4, g_combine->vb_stride, Offset);
 		pv->set(-1, 1, 0, 1, 0, 0, scale_Y);
 		pv++;
 		pv->set(-1, -1, 0, 0, 0, 0, 0);
@@ -285,7 +286,7 @@ void CRenderTarget::phase_combine()
 		pv++;
 		pv->set(1, -1, 1, 0, 0, scale_X, 0);
 		pv++;
-		RCache.Vertex.Unlock(4, g_combine->vb_stride);
+		dxRenderDeviceRender::Instance().Vertex.Unlock(4, g_combine->vb_stride);
 
 		dxEnvDescriptorMixerRender& envdescren = *(dxEnvDescriptorMixerRender*)(&*envdesc.m_pDescriptorMixer);
 
@@ -331,11 +332,11 @@ void CRenderTarget::phase_combine()
 				for (u32 i = 0; i < RImplementation.o.dx10_msaa_samples; ++i)
 				{
 					RCache.set_Element(s_combine_msaa[i]->E[0]);
-					StateManager.SetSampleMask(u32(1) << i);
+					RCache.StateManager.SetSampleMask(u32(1) << i);
 					RCache.set_Stencil(TRUE, D3DCMP_EQUAL, 0x81, 0x81, 0);
 					RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 				}
-				StateManager.SetSampleMask(0xffffffff);
+				RCache.StateManager.SetSampleMask(0xffffffff);
 			}
 			RCache.set_Stencil(FALSE, D3DCMP_EQUAL, 0x01, 0xff, 0);
 		}
@@ -345,9 +346,15 @@ void CRenderTarget::phase_combine()
 	{
 		PIX_EVENT(copy_generic_temp);
 		if (!RImplementation.o.dx10_msaa)
+<<<<<<< HEAD
 			HW.pContext->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0->pSurface);
 		else
 			HW.pContext->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0_r->pSurface);
+=======
+			HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0->pSurface);
+		else
+			HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0_r->pSurface);
+>>>>>>> origin/dev-preformat
 	}
 
 	if (RImplementation.o.ssfx_ssr && !Device.m_SecondViewport.IsSVPFrame())
@@ -364,29 +371,33 @@ void CRenderTarget::phase_combine()
 	{
 		PIX_EVENT(phase_ssfx_water);
 		FLOAT ColorRGBA[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-		HW.pContext->ClearRenderTargetView(rt_ssfx_temp->pRT, ColorRGBA);
-		HW.pContext->ClearRenderTargetView(rt_ssfx_temp2->pRT, ColorRGBA);
+		RCache.ClearRT(rt_ssfx_temp->pRT, ColorRGBA);
+		RCache.ClearRT(rt_ssfx_temp2->pRT, ColorRGBA);
 
 		if (!RImplementation.o.dx10_msaa)
-			u_setrt(rt_ssfx_temp, 0, 0, 0);
+			u_setrt(RCache, rt_ssfx_temp, 0, 0, 0);
 		else
-			u_setrt(rt_ssfx_temp, 0, 0, 0);
+			u_setrt(RCache, rt_ssfx_temp, 0, 0, 0);
 
 		float w = float(Device.dwWidth);
 		float h = float(Device.dwHeight);
 
 		// Render Scale
-		set_viewport_size(HW.pContext, w / ps_ssfx_water.x, h / ps_ssfx_water.x);
+		set_viewport_size(HW.get_context(CHW::IMM_CTX_ID), w / ps_ssfx_water.x, h / ps_ssfx_water.x);
 
 		// Render Water SSR
 		RCache.set_xform_world(Fidentity);
 		RImplementation.GMBase.r_dsgraph_render_water_ssr();
 
 		// Restore Viewport
-		set_viewport_size(HW.pContext, w, h);
+		set_viewport_size(HW.get_context(CHW::IMM_CTX_ID), w, h);
 
 		// Save Frame
+<<<<<<< HEAD
 		HW.pContext->CopyResource(rt_ssfx_water->pSurface, rt_ssfx_temp->pSurface);
+=======
+		HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_ssfx_water->pSurface, rt_ssfx_temp->pSurface);
+>>>>>>> origin/dev-preformat
 
         phase_ssfx_rain_ripples();
 
@@ -410,9 +421,9 @@ void CRenderTarget::phase_combine()
 	}
 
 	if (!RImplementation.o.dx10_msaa)
-        u_setrt(rt_Generic_0, 0, rt_ssfx_motion_vectors, HW.pBaseZB);
+        u_setrt(RCache, rt_Generic_0, 0, rt_ssfx_motion_vectors, HW.pBaseZB);
     else
-        u_setrt(rt_Generic_0_r, 0, rt_ssfx_motion_vectors, rt_MSAADepth->pZRT);
+        u_setrt(RCache, rt_Generic_0_r, 0, rt_ssfx_motion_vectors, rt_MSAADepth->pZRT);
 
 	// Final water rendering ( All the code above can be omitted if the Water module isn't installed )
 	{
@@ -427,9 +438,9 @@ void CRenderTarget::phase_combine()
 			{ PIX_EVENT(phase_ssfx_rain); phase_ssfx_rain(); } // Render a small color buffer to do the refraction and more
 
 			if (!RImplementation.o.dx10_msaa)
-				u_setrt(rt_Generic_0, 0, rt_ssfx_motion_vectors, HW.pBaseZB);
+				u_setrt(RCache, rt_Generic_0, 0, rt_ssfx_motion_vectors, HW.pBaseZB);
 			else
-				u_setrt(rt_Generic_0_r, 0, rt_ssfx_motion_vectors, rt_MSAADepth->pZRT);
+				u_setrt(RCache, rt_Generic_0_r, 0, rt_ssfx_motion_vectors, rt_MSAADepth->pZRT);
 		}
 
 		PIX_EVENT(render_last);
@@ -437,16 +448,26 @@ void CRenderTarget::phase_combine()
 	}
 
 	/*if (ssfx_PrevPos_Requiered)
+<<<<<<< HEAD
 		HW.pContext->CopyResource(rt_ssfx_prevPos->pSurface, rt_Position->pSurface);*/
+=======
+		HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_ssfx_prevPos->pTexture->surface_get(), rt_Position->pTexture->surface_get());*/
+>>>>>>> origin/dev-preformat
 
 	// Update rt_Generic_temp ( rain and water )
 	if (RImplementation.o.ssfx_glass)
 	{
 		PIX_EVENT(copy_glass);
 		if (!RImplementation.o.dx10_msaa)
+<<<<<<< HEAD
 			HW.pContext->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0->pSurface);
 		else
 			HW.pContext->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0_r->pSurface);
+=======
+			HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0->pSurface);
+		else
+			HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0_r->pSurface);
+>>>>>>> origin/dev-preformat
 	}
 
 	// Forward rendering
@@ -455,9 +476,9 @@ void CRenderTarget::phase_combine()
 
 		//--DSR-- HeatVision_start
 		if (!RImplementation.o.dx10_msaa)
-			u_setrt(rt_Generic_0, rt_Heat, rt_ssfx_motion_vectors, HW.pBaseZB); // LDR RT
+			u_setrt(RCache, rt_Generic_0, rt_Heat, rt_ssfx_motion_vectors, HW.pBaseZB); // LDR RT
 		else
-			u_setrt(rt_Generic_0_r, rt_Heat, rt_ssfx_motion_vectors, RImplementation.Target->rt_MSAADepth->pZRT); // LDR RT
+			u_setrt(RCache, rt_Generic_0_r, rt_Heat, rt_ssfx_motion_vectors, RImplementation.Target->rt_MSAADepth->pZRT); // LDR RT
 		//--DSR-- HeatVision_end
 
 		RCache.set_CullMode(CULL_CCW);
@@ -489,9 +510,15 @@ void CRenderTarget::phase_combine()
 	{
 		PIX_EVENT(resolve_msaa);
 		// we need to resolve rt_Generic_1 into rt_Generic_1_r
+<<<<<<< HEAD
 		HW.pContext->ResolveSubresource(rt_Generic_1->pSurface, 0,
 		                                rt_Generic_1_r->pSurface, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
 		HW.pContext->ResolveSubresource(rt_Generic_0->pSurface, 0,
+=======
+		HW.get_context(CHW::IMM_CTX_ID)->ResolveSubresource(rt_Generic_1->pSurface, 0,
+		                                rt_Generic_1_r->pSurface, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+		HW.get_context(CHW::IMM_CTX_ID)->ResolveSubresource(rt_Generic_0->pSurface, 0,
+>>>>>>> origin/dev-preformat
 		                                rt_Generic_0_r->pSurface, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
 	}
 
@@ -502,7 +529,7 @@ void CRenderTarget::phase_combine()
 	phase_bloom(); // HDR RT invalidated here
 
 	//RImplementation.rmNormal();
-	//u_setrt(rt_Generic_1,0,0,HW.pBaseZB);
+	//u_setrt(RCache, rt_Generic_1,0,0,HW.pBaseZB);
 
 	// Distortion filter
 	BOOL bDistort = RImplementation.o.distortion_enabled; // This can be modified
@@ -520,21 +547,20 @@ void CRenderTarget::phase_combine()
 			FLOAT ColorRGBA[4] = {127.0f / 255.0f, 127.0f / 255.0f, 0.0f, 127.0f / 255.0f};
 			if (!RImplementation.o.dx10_msaa)
 			{
-				u_setrt(rt_Generic_1, 0, 0, HW.pBaseZB); // Now RT is a distortion mask
-				HW.pContext->ClearRenderTargetView(rt_Generic_1->pRT, ColorRGBA);
+				u_setrt(RCache, rt_Generic_1, 0, 0, HW.pBaseZB); // Now RT is a distortion mask
+				RCache.ClearRT(rt_Generic_1->pRT, ColorRGBA);
 			}
 			else
 			{
-				u_setrt(rt_Generic_1_r, 0, 0, RImplementation.Target->rt_MSAADepth->pZRT);
+				u_setrt(RCache, rt_Generic_1_r, 0, 0, RImplementation.Target->rt_MSAADepth->pZRT);
 				// Now RT is a distortion mask
-				HW.pContext->ClearRenderTargetView(rt_Generic_1_r->pRT, ColorRGBA);
+				RCache.ClearRT(rt_Generic_1_r->pRT, ColorRGBA);
 			}
 			RCache.set_CullMode(CULL_CCW);
 			RCache.set_Stencil(FALSE);
 			RCache.set_ColorWriteEnable();
 			//CHK_DX(HW.pDevice->Clear	( 0L, NULL, D3DCLEAR_TARGET, color_rgba(127,127,0,127), 1.0f, 0L));
 			RImplementation.GMBase.r_dsgraph_render_distort();
-			if (g_pGamePersistent) g_pGamePersistent->OnRenderPPUI_PP(); // PP-UI
 		}
 	}
 
@@ -583,6 +609,7 @@ void CRenderTarget::phase_combine()
 	if (!Device.m_SecondViewport.IsSVPFrame()) // Temp fix for blur buffer and SVP
 		{ PIX_EVENT(phase_blur); phase_blur(); }
 
+<<<<<<< HEAD
 	//Compute bloom (new)
 	if (RImplementation.o.ssfx_bloom)
 	{
@@ -600,6 +627,21 @@ void CRenderTarget::phase_combine()
 	{	
 		{ PIX_EVENT(phase_dof); phase_dof(); }
 	}
+=======
+        //Compute bloom (new)
+        /* if (RImplementation.o.ssfx_bloom)
+        {
+            if (!Device.m_SecondViewport.IsSVPFrame())
+                phase_ssfx_bloom();
+            else
+                HW.get_context(CHW::IMM_CTX_ID)->ClearRenderTargetView(rt_ssfx_bloom1->pRT, ColorRGBA);
+        }
+        else*/
+        {
+            PIX_EVENT(phase_pp_bloom);
+            phase_pp_bloom();
+        }
+>>>>>>> origin/dev-preformat
 
 	{ PIX_EVENT(phase_lut); phase_lut(); }	
 
@@ -638,9 +680,13 @@ void CRenderTarget::phase_combine()
         // Reset to Target Resolution
         Device.dwWidth = Device.Target_Width;
         Device.dwHeight = Device.Target_Height;
+<<<<<<< HEAD
         if (RImplementation.o.ssfx_core)
         	RCache.constants_epoch++; // per-frame constants (screen_res) again for the new size
         set_viewport_size(HW.pContext, Device.dwWidth, Device.dwHeight);
+=======
+        set_viewport_size(HW.get_context(CHW::IMM_CTX_ID), Device.dwWidth, Device.dwHeight);
+>>>>>>> origin/dev-preformat
 
         if (ps_ssfx_upscaler <= Device.Upscalers::NONE || RImplementation.o.dx10_msaa)
         {
@@ -651,7 +697,7 @@ void CRenderTarget::phase_combine()
             }
             else
             {
-                HW.pContext->CopyResource(RImplementation.Target->rt_sceneAA->pSurface, RImplementation.Target->rt_Generic_0->pSurface);
+                HW.get_context(CHW::IMM_CTX_ID)->CopyResource(RImplementation.Target->rt_sceneAA->pSurface, RImplementation.Target->rt_Generic_0->pSurface);
             }
         }
         else
@@ -659,8 +705,13 @@ void CRenderTarget::phase_combine()
             // Update rt_tempzb
             ID3DResource *zbuffer_res;
             HW.pBaseZB->GetResource(&zbuffer_res);
+<<<<<<< HEAD
             HW.pContext->CopyResource(RImplementation.Target->rt_tempzb->pSurface, zbuffer_res);
             zbuffer_res->Release();
+=======
+            HW.get_context(CHW::IMM_CTX_ID)->CopyResource(RImplementation.Target->rt_tempzb->pSurface, zbuffer_res);
+            _RELEASE(zbuffer_res);
+>>>>>>> origin/dev-preformat
 
             //phase_ssfx_upscale_prepare();
 
@@ -683,10 +734,10 @@ void CRenderTarget::phase_combine()
             // Full res HUD stencil & Depth without jitter ( Useful for multiple effects )
             PIX_EVENT(SSFX_FULLRES_STENCIL);
             FLOAT ColorRGBA[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-            HW.pContext->ClearRenderTargetView(rt_ssfx_taa_data->pRT, ColorRGBA); // Repurpose the 16b TAA data buffer
+            HW.get_context(CHW::IMM_CTX_ID)->ClearRenderTargetView(rt_ssfx_taa_data->pRT, ColorRGBA); // Repurpose the 16b TAA data buffer
 
-            HW.pContext->ClearDepthStencilView(rt_tempzb->pZRT, D3D_CLEAR_DEPTH, 1.0f, 0);
-            u_setrt(rt_ssfx_taa_data, NULL, NULL, NULL, rt_tempzb->pZRT);
+            HW.get_context(CHW::IMM_CTX_ID)->ClearDepthStencilView(rt_tempzb->pZRT, D3D_CLEAR_DEPTH, 1.0f, 0);
+            u_setrt(RCache, rt_ssfx_taa_data, NULL, NULL, NULL, rt_tempzb->pZRT);
             RImplementation.GMBase.r_dsgraph_render_hudfull();
 
             if (scope_3D_fake_enabled)
@@ -727,13 +778,13 @@ void CRenderTarget::phase_combine()
                 PIX_EVENT(SCOPE_RENDERING_3DSS);
                 // Scope mask
                 FLOAT ColorRGBA[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-                HW.pContext->ClearRenderTargetView(rt_ssfx_3dssmask->pRT, ColorRGBA);
+                HW.get_context(CHW::IMM_CTX_ID)->ClearRenderTargetView(rt_ssfx_3dssmask->pRT, ColorRGBA);
 
-                u_setrt(rt_ssfx_3dssmask, 0, 0, rt_tempzb->pZRT);
+                u_setrt(RCache, rt_ssfx_3dssmask, 0, 0, rt_tempzb->pZRT);
                 RImplementation.GMBase.r_dsgraph_render_ScopeSorted_fix(0); // Mask
 
                 // Dilated mask
-                u_setrt(rt_sceneAA, 0, 0, 0);
+                u_setrt(RCache, rt_sceneAA, 0, 0, 0);
                 RImplementation.GMBase.r_dsgraph_render_ScopeSorted_fix(1); // Border fix
 
                 phase_3DSSReticle(); // Redotix99: for 3D Shader Based Scopes
@@ -748,13 +799,17 @@ void CRenderTarget::phase_combine()
         if (ssfx_PrevPos_Requiered)
         {
             PIX_EVENT(copy_prev_pos);
+<<<<<<< HEAD
             HW.pContext->CopyResource(rt_ssfx_prevPos->pSurface, rt_Position->pSurface);
+=======
+            HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_ssfx_prevPos->pSurface, rt_Position->pSurface);
+>>>>>>> origin/dev-preformat
         }
 
         // Render stuff after upscaling
         if (!RImplementation.GMBase.RGraph.afterUpscaling.empty())
         {
-            u_setrt(rt_sceneAA, 0, 0, rt_tempzb->pZRT);
+            u_setrt(RCache, rt_sceneAA, 0, 0, rt_tempzb->pZRT);
             RImplementation.GMBase.r_dsgraph_render_afterupscaling();
         }
 
@@ -762,9 +817,13 @@ void CRenderTarget::phase_combine()
         {
             Device.dwWidth = Device.Real_Width;
             Device.dwHeight = Device.Real_Height;
+<<<<<<< HEAD
             if (RImplementation.o.ssfx_core)
             	RCache.constants_epoch++; // per-frame constants (screen_res) again for the new size
             set_viewport_size(HW.pContext, Device.Real_Width, Device.Real_Height);
+=======
+            set_viewport_size(HW.get_context(CHW::IMM_CTX_ID), Device.Real_Width, Device.Real_Height);
+>>>>>>> origin/dev-preformat
 
             phase_blur();
 
@@ -776,14 +835,18 @@ void CRenderTarget::phase_combine()
                     phase_ssfx_bloom();
                 }
                 else
-                    HW.pContext->ClearRenderTargetView(rt_ssfx_bloom1->pRT, ColorRGBA);
+                    HW.get_context(CHW::IMM_CTX_ID)->ClearRenderTargetView(rt_ssfx_bloom1->pRT, ColorRGBA);
             }
 
             Device.dwWidth = Device.Target_Width;
             Device.dwHeight = Device.Target_Height;
+<<<<<<< HEAD
             if (RImplementation.o.ssfx_core)
             	RCache.constants_epoch++; // per-frame constants (screen_res) again for the new size
             set_viewport_size(HW.pContext, Device.dwWidth, Device.dwHeight);
+=======
+            set_viewport_size(HW.get_context(CHW::IMM_CTX_ID), Device.dwWidth, Device.dwHeight);
+>>>>>>> origin/dev-preformat
 
             if (!RImplementation.o.ssfx_bloom) // Vanilla Bloom after resolution restore
                 phase_pp_bloom();
@@ -842,13 +905,13 @@ void CRenderTarget::phase_combine()
 	// Combine everything + perform AA
 	if (RImplementation.o.dx10_msaa)
 	{
-        if (PP_Complex) u_setrt(RImplementation.o.ssfx_core ? rt_sceneFinal : rt_Generic, 0, 0, HW.pBaseZB); // LDR RT
-		else u_setrt(Device.dwWidth, Device.dwHeight, HW.pBaseRT,NULL,NULL, HW.pBaseZB);
+        if (PP_Complex) u_setrt(RCache, RImplementation.o.ssfx_core ? rt_sceneFinal : rt_Generic, 0, 0, HW.pBaseZB); // LDR RT
+		else u_setrt(RCache, Device.dwWidth, Device.dwHeight, HW.pBaseRT,NULL,NULL, HW.pBaseZB);
 	}
 	else
 	{
-        if (PP_Complex) u_setrt(RImplementation.o.ssfx_core ? rt_sceneFinal : rt_Color, 0, 0, HW.pBaseZB); // LDR RT
-		else u_setrt(Device.dwWidth, Device.dwHeight, HW.pBaseRT,NULL,NULL, HW.pBaseZB);
+        if (PP_Complex) u_setrt(RCache, RImplementation.o.ssfx_core ? rt_sceneFinal : rt_Color, 0, 0, HW.pBaseZB); // LDR RT
+		else u_setrt(RCache, Device.dwWidth, Device.dwHeight, HW.pBaseRT,NULL,NULL, HW.pBaseZB);
 	}
 	//. u_setrt				( Device.dwWidth,Device.dwHeight,HW.pBaseRT,NULL,NULL,HW.pBaseZB);
 	RCache.set_CullMode(CULL_NONE);
@@ -878,7 +941,7 @@ void CRenderTarget::phase_combine()
 		p1.set((_w + .5f) / _w, (_h + .5f) / _h);
 
 		// Fill vertex buffer
-		v_aa* pv = (v_aa*)RCache.Vertex.Lock(4, g_aa_AA->vb_stride, Offset);
+		v_aa* pv = (v_aa*)dxRenderDeviceRender::Instance().Vertex.Lock(4, g_aa_AA->vb_stride, Offset);
 		pv->p.set(EPS, float(_h + EPS), EPS, 1.f);
 		pv->uv0.set(p0.x, p1.y);
 		pv->uv1.set(p0.x - ddw, p1.y - ddh);
@@ -915,7 +978,7 @@ void CRenderTarget::phase_combine()
 		pv->uv5.set(p1.x - ddw, p0.y, p0.y, p1.x + ddw);
 		pv->uv6.set(p1.x, p0.y - ddh, p0.y + ddh, p1.x);
 		pv++;
-		RCache.Vertex.Unlock(4, g_aa_AA->vb_stride);
+		dxRenderDeviceRender::Instance().Vertex.Unlock(4, g_aa_AA->vb_stride);
 
 		//	Set up variable
 
@@ -965,6 +1028,7 @@ void CRenderTarget::phase_combine()
 		// TODO: we should be able to avoid a copy if both are enabled
 		if (ps_r4_hdr10_bloom_on) {
 			PIX_EVENT(phase_hdr10_bloom);
+<<<<<<< HEAD
 			HW.pContext->CopyResource(rt_Generic_0->pSurface, rt_Color->pSurface);
 			{ PIX_EVENT(phase_hdr10_bloom); phase_hdr10_bloom(); } // samples from rt_Generic_0, writes to rt_Color
 		}
@@ -972,6 +1036,15 @@ void CRenderTarget::phase_combine()
 			PIX_EVENT(phase_hdr10_lens_flare);
 			HW.pContext->CopyResource(rt_Generic_0->pSurface, rt_Color->pSurface);
 			{ PIX_EVENT(phase_hdr10_lens_flare); phase_hdr10_lens_flare(); } // samples from rt_Generic_0, writes to rt_Color
+=======
+			HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_0->pSurface, rt_Color->pSurface);
+			phase_hdr10_bloom(); // samples from rt_Generic_0, writes to rt_Color
+		}
+		if (ps_r4_hdr10_flare_on) {
+			PIX_EVENT(phase_hdr10_lens_flare);
+			HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_0->pSurface, rt_Color->pSurface);
+			phase_hdr10_lens_flare(); // samples from rt_Generic_0, writes to rt_Color
+>>>>>>> origin/dev-preformat
 		}
 	}
 
@@ -1066,12 +1139,12 @@ void CRenderTarget::phase_combine()
 			p1.set						((_w+.5f)/_w, (_h+.5f)/_h );
 
 			// Fill vertex buffer
-			FVF::TL* pv					= (FVF::TL*) RCache.Vertex.Lock	(4,g_combine->vb_stride,Offset);
+			FVF::TL* pv					= (FVF::TL*) dxRenderDeviceRender::Instance().Vertex.Lock	(4,g_combine->vb_stride,Offset);
 			pv->set						((IX+0)*_w+EPS,	(IY+1)*_h+EPS,	EPS,	1.f, C, p0.x, p1.y);	pv++;
 			pv->set						((IX+0)*_w+EPS,	(IY+0)*_h+EPS,	EPS,	1.f, C, p0.x, p0.y);	pv++;
 			pv->set						((IX+1)*_w+EPS,	(IY+1)*_h+EPS,	EPS,	1.f, C, p1.x, p1.y);	pv++;
 			pv->set						((IX+1)*_w+EPS,	(IY+0)*_h+EPS,	EPS,	1.f, C, p1.x, p0.y);	pv++;
-			RCache.Vertex.Unlock		(4,g_combine->vb_stride);
+			dxRenderDeviceRender::Instance().Vertex.Unlock		(4,g_combine->vb_stride);
 
 			// Draw COLOR
 			RCache.set_Shader			(s_combine_dbg_0);
@@ -1087,12 +1160,12 @@ void CRenderTarget::phase_combine()
 			p1.set						((_w+.5f)/_w, (_h+.5f)/_h );
 
 			// Fill vertex buffer
-			FVF::TL* pv					= (FVF::TL*) RCache.Vertex.Lock	(4,g_combine->vb_stride,Offset);
+			FVF::TL* pv					= (FVF::TL*) dxRenderDeviceRender::Instance().Vertex.Lock	(4,g_combine->vb_stride,Offset);
 			pv->set						((IX+0)*_w+EPS,	(IY+1)*_h+EPS,	EPS,	1.f, C, p0.x, p1.y);	pv++;
 			pv->set						((IX+0)*_w+EPS,	(IY+0)*_h+EPS,	EPS,	1.f, C, p0.x, p0.y);	pv++;
 			pv->set						((IX+1)*_w+EPS,	(IY+1)*_h+EPS,	EPS,	1.f, C, p1.x, p1.y);	pv++;
 			pv->set						((IX+1)*_w+EPS,	(IY+0)*_h+EPS,	EPS,	1.f, C, p1.x, p0.y);	pv++;
-			RCache.Vertex.Unlock		(4,g_combine->vb_stride);
+			dxRenderDeviceRender::Instance().Vertex.Unlock		(4,g_combine->vb_stride);
 
 			// Draw COLOR
 			RCache.set_Shader			(s_combine_dbg_1);
@@ -1115,9 +1188,9 @@ void CRenderTarget::phase_wallmarks()
 	RCache.set_RT(NULL, 2);
 	RCache.set_RT(NULL, 1);
 	if (!RImplementation.o.dx10_msaa)
-		u_setrt(rt_Color,NULL,NULL, HW.pBaseZB);
+		u_setrt(RCache, rt_Color,NULL,NULL, HW.pBaseZB);
 	else
-		u_setrt(rt_Color,NULL,NULL, rt_MSAADepth->pZRT);
+		u_setrt(RCache, rt_Color,NULL,NULL, rt_MSAADepth->pZRT);
 	// Stencil	- draw only where stencil >= 0x1
 	RCache.set_Stencil(TRUE, D3DCMP_LESSEQUAL, 0x01, 0xff, 0x00);
 	RCache.set_CullMode(CULL_CCW);
@@ -1132,11 +1205,11 @@ void CRenderTarget::phase_combine_volumetric()
 
 	//	TODO: DX10: Remove half pixel offset here
 
-	//u_setrt(rt_Generic_0,0,0,HW.pBaseZB );			// LDR RT
+	//u_setrt(RCache, rt_Generic_0,0,0,HW.pBaseZB );			// LDR RT
 	if (!RImplementation.o.dx10_msaa)
-		u_setrt(rt_Generic_0, rt_Generic_1, 0, HW.pBaseZB);
+		u_setrt(RCache, rt_Generic_0, rt_Generic_1, 0, HW.pBaseZB);
 	else
-		u_setrt(rt_Generic_0_r, rt_Generic_1_r, 0, RImplementation.Target->rt_MSAADepth->pZRT);
+		u_setrt(RCache, rt_Generic_0_r, rt_Generic_1_r, 0, RImplementation.Target->rt_MSAADepth->pZRT);
 	//	Sets limits to both render targets
 	RCache.set_ColorWriteEnable(D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
 	{
@@ -1145,12 +1218,12 @@ void CRenderTarget::phase_combine_volumetric()
 		//float scale_Y = float(Device.dwHeight) / float(TEX_jitter);
 
 		// Fill vertex buffer
-		FVF::TL* pv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, Offset);
+		FVF::TL* pv = (FVF::TL*)dxRenderDeviceRender::Instance().Vertex.Lock(4, g_combine->vb_stride, Offset);
 		pv->set(-1, 1, 0, 1, 0, 0, 1); pv++;
 		pv->set(-1, -1, 0, 0, 0, 0, 0); pv++;
 		pv->set(1, 1, 1, 1, 0, 1, 1); pv++;
 		pv->set(1, -1, 1, 0, 0, 1, 0); pv++;
-		RCache.Vertex.Unlock(4, g_combine->vb_stride);
+		dxRenderDeviceRender::Instance().Vertex.Unlock(4, g_combine->vb_stride);
 
 		// Draw
 		RCache.set_Element(s_combine_volumetric->E[0]);

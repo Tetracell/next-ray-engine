@@ -32,11 +32,11 @@ CUITaskWnd::~CUITaskWnd()
 	delete_data(m_pMapWnd);
 }
 
-void CUITaskWnd::Init()
+void CUITaskWnd::Init(LPCSTR xml_name)
 {
-	CUIXml xml;
-	xml.Load(CONFIG_PATH, UI_PATH, PDA_TASK_XML);
-	VERIFY(hint_wnd);
+    CUIXml xml;
+    xml.Load(CONFIG_PATH, UI_PATH, xml_name);
+    VERIFY(hint_wnd);
 
 	CUIXmlInit::InitWindow(xml, "main_wnd", 0, this);
 
@@ -67,7 +67,7 @@ void CUITaskWnd::Init()
 	m_pMapWnd = xr_new<CUIMapWnd>();
 	m_pMapWnd->SetAutoDelete(false);
 	m_pMapWnd->hint_wnd = hint_wnd;
-	m_pMapWnd->Init(PDA_TASK_XML, "map_wnd");
+    m_pMapWnd->Init(xml_name, "map_wnd");
 	AttachChild(m_pMapWnd);
 
 	m_center_background = UIHelper::CreateStatic(xml, "center_background", this);
@@ -395,6 +395,7 @@ void CUITaskItem::InitTask(CGameTask* task)
 		if (task)
 		{
 			S->InitTexture(task->m_icon_texture_name.c_str());
+			S->TextureOn();
 			S->SetStretchTexture(true);
 			m_info["t_icon_over"]->Show(true);
 		}

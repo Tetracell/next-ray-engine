@@ -2,6 +2,7 @@
 #include "../xrGame/ParticlesObject.h"
 #include <atomic>
 
+
 class CPS_Instance;
 
 class CParticlesAsync
@@ -28,5 +29,6 @@ private:
 		stRunning,
 	};
 
-	std::atomic<u32> State = stIdle;
+	xr_atomic_u32 State = stIdle;
 };
+

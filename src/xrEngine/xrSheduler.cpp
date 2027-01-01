@@ -347,9 +347,11 @@ void CSheduler::ProcessStep()
 
 	{
 		xrSRWLockGuard g(ItemsLock);
+		bool collected_due_item = false;
 		while (!Items.empty() && Top().dwTimeForExecute < dwTime && ItemsBatch.size() < batchSize)
 		{
-			if (budget_expired())
+			// Inspect one due item so collection cannot prevent all queue progress.
+			if (collected_due_item && budget_expired())
 				break;
 
 			// Add item to batch
@@ -359,6 +361,7 @@ void CSheduler::ProcessStep()
 				ItemsBatch.push_back(std::move(T));
 			}	
 			PopImpl();
+			collected_due_item = true;
 		}
 	}
 
@@ -373,6 +376,8 @@ void CSheduler::ProcessStep()
 	static xr_vector<Item> ItemsProcessed;
 	ItemsProcessed.clear();
 	int i = 0;
+	bool processed_item = false;
+	bool budget_pressure_reported = false;
 	{
 		for (i = 0; i < ItemsBatch.size(); ++i)
 		{
@@ -380,11 +385,16 @@ void CSheduler::ProcessStep()
 			if (m_bTerminating)
 				break;
 
-			// A single NPC update can use the remaining budget. Leave later items due.
+			// Let one update run if collection used the budget, then leave later items due.
 			if (budget_expired())
 			{
-				psShedulerTarget += (psShedulerReaction * 3);
-				break;
+				if (!budget_pressure_reported)
+				{
+					psShedulerTarget += (psShedulerReaction * 3);
+					budget_pressure_reported = true;
+				}
+				if (processed_item)
+					break;
 			}
 
 			Item& T = ItemsBatch[i];
@@ -429,6 +439,7 @@ void CSheduler::ProcessStep()
 			}
 
 			m_current_step_obj.store(nullptr, std::memory_order_release);
+			processed_item = true;
 		}
 	}
 

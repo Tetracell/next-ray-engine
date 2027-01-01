@@ -12,12 +12,15 @@
 #endif //(RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
 
 extern Fvector4 ps_ssfx_volumetric;
+class CBackend;
 class CObject;
 
 class light :
 	public IRender_Light
 {
 public:
+	static constexpr u32 DirectionalDataCount = 3;
+
 	struct
 	{
 		u32 type : 4;
@@ -42,11 +45,15 @@ public:
 	vis_data hom;
 	u32 frame_render;
 	light* m_parent;
+<<<<<<< HEAD
 	u8 m_moving_frames;
 	u32 m_static_version = 0; // bumped whenever its static shadow casters are captured again (light_smap_keep)
 #ifdef USE_DX11
 	ID3DShaderResourceView* m_smap_keep_srv = nullptr; // this frame: its own kept shadow map in place of the atlas
 #endif
+=======
+	u8 m_moving_frames = 0;
+>>>>>>> origin/dev-preformat
 
 	int omnipart_num;
 	s8 sss_id;
@@ -76,7 +83,12 @@ public:
 #else
 		u32(STYPE_RENDERABLE + STYPE_RENDERABLESHADOW),
 #endif
-		{ true,false,false,false,true,false,false });
+		{ true,false,false,false,true,false,false },
+#if RENDER==R_R1
+		IRender_interface::PHASE_NORMAL);
+#else
+		IRender_interface::PHASE_SMAP);
+#endif
 #endif
 #endif
 
@@ -91,7 +103,7 @@ public:
 
 	light*						omnipart	[6]	;
 	xr_vector<light_indirect>	indirect		;
-	u32							indirect_photons;
+	u32							indirect_photons = 0;
 
 	ref_shader		s_spot;
 	ref_shader		s_point;
@@ -121,7 +133,7 @@ public:
 			s32							minX,maxX	;
 			s32							minY,maxY	;
 			BOOL						transluent	;
-		}	D;
+		}	D[DirectionalDataCount];
 		struct		_P		{
 			Fmatrix						world		;
 			Fmatrix						view		;
@@ -148,6 +160,8 @@ public:
 	virtual bool get_active() { return flags.bActive; }
 
 #if RENDER!=R_R1 && !XRCPU_PIPE_EXPORTS
+    template<bool free = false>
+	void clear_level_cache();
 	void get_sectors();
 	bool has_light_visible_from_sectors(CDSGraphManager& DM);
 	bool has_outdoor_light();
@@ -214,7 +228,7 @@ public:
 #if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
 	void			gi_generate				();
 	void			xform_calc				();
-	void			vis_prepare				();
+	void			vis_prepare				(CBackend& cmd_list);
 	void			vis_update				();
 	void			export_					();
 	void			set_attenuation_params	(float a0, float a1, float a2, float fo);

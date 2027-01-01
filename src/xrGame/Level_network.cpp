@@ -31,6 +31,8 @@ extern bool g_b_ClearGameCaptions;
 void CLevel::remove_objects()
 {
 	PROF_EVENT("remove_objects", PROF_CAT(Scene));
+	// No render workers are running during level teardown. Drain while owners live.
+	script_attachment::DestroyPending();
 	if (!IsGameTypeSingle()) Msg("CLevel::remove_objects - Start");
 	BOOL b_stored = psDeviceFlags.test(rsDisableObjectsAsCrows);
 
@@ -78,6 +80,7 @@ void CLevel::remove_objects()
 	Objects.SetDestroyInEventOrder(false);
 	delete_data(m_script_attachments);
 	Device.seqPathBuild.clear();
+	script_attachment::DestroyPending();
 	BulletManager().Clear();
 	ph_commander().clear();
 	ph_commander_scripts().clear();

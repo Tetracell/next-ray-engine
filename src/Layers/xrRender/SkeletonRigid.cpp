@@ -50,8 +50,14 @@ void CKinematics::CalculateBones_RunCallback()
 void CKinematics::CalculateBones(BOOL bForceExact)
 {
 	PROF_EVENT("CKinematics::CalculateBones", PROF_CAT(Animation));
+<<<<<<< HEAD
 	const bool hold_callback = s_hold_update_callback;
 	s_hold_update_callback = false;
+=======
+	// UCalc_Time is set before filling the matrices. Wait for that update before
+	// treating its time marker as a completed pose, and recheck after taking the lock.
+	xrCriticalSectionGuard g(UCalc_Mutex);
+>>>>>>> origin/dev-preformat
 	// early out.
 	// check if the info is still relevant
 	// skip all the computations - assume nothing changes in a small period of time :)
@@ -103,7 +109,6 @@ void CKinematics::CalculateBones(BOOL bForceExact)
 	}
 #endif
 
-	xrCriticalSectionGuard g(UCalc_Mutex);
 	OnCalculateBones();
 	if (!bForceExact && (RDEVICE.dwTimeGlobal < (UCalc_Time + UCalc_Interval * update_rate_k))) return; // early out for "slow" update
 	if (Update_Visibility) Visibility_Update();

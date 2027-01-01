@@ -34,6 +34,7 @@ ICF float CalcSSA(float& distSQ, Fvector& C, dxRender_Visual* V)
     return CalcSSA(distSQ, C, V->vis.sphere.R);
 }
 
+<<<<<<< HEAD
 #ifdef USE_DX11
 // r4_dbg_shadow_skip: leave kinds of objects out of all shadow maps to measure their cost with stat_gpu_passes.
 // 1 trees, 2 other static objects, 4 dynamic objects
@@ -51,6 +52,22 @@ namespace sun_receivers { bool test_caster(const Fbox& box, u32 cascade); }
 #endif
 
 ICF bool R4FullDetailRejectStatic(dxRender_Visual* pVisual, bool normalPhase)
+=======
+// Shadow graphs use the viewer's distance even when their own origin is a light.
+ICF float StaticSSA(const CDSGraphManager& graph, float& distSQ, dxRender_Visual* visual)
+{
+#if RENDER == R_R4
+	if (graph.staged_view)
+	{
+		distSQ = graph.staged_view->eye.distance_to_sqr(visual->vis.sphere.P) + EPS;
+		return _sqr(visual->vis.sphere.R) / distSQ;
+	}
+#endif
+	return CalcSSA(distSQ, visual->vis.sphere.P, visual);
+}
+
+ICF bool R4FullDetailRejectStatic(const CDSGraphManager& graph, dxRender_Visual* pVisual, bool normalPhase)
+>>>>>>> origin/dev-preformat
 {
 #if RENDER == R_R4
 	if (ps_r4_full_detail_distance_scale >= 1.f || !normalPhase ||
@@ -62,10 +79,10 @@ ICF bool R4FullDetailRejectStatic(dxRender_Visual* pVisual, bool normalPhase)
 	if (pVisual->Type == MT_LOD)
 		return false;
 
-	const float farPlane = g_pGamePersistent->Environment().CurrentEnv->far_plane;
+	const float farPlane = graph.staged_view ? graph.staged_view->far_plane : g_pGamePersistent->Environment().CurrentEnv->far_plane;
 	const float fullDetailDistance = std::max(100.f, farPlane * ps_r4_full_detail_distance_scale);
 	float distanceSquared;
-	const float ssa = CalcSSA(distanceSquared, pVisual->vis.sphere.P, pVisual);
+	const float ssa = StaticSSA(graph, distanceSquared, pVisual);
 	const float nearestDistance = _sqrt(distanceSquared) - pVisual->vis.sphere.R;
 	if (nearestDistance <= fullDetailDistance)
 		return false;
@@ -103,7 +120,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
         // Match main's DX11 icon classification and SSA test, outside world HOM culling.
         const float icon_ssa = pVisual->vis.sphere.R / (distance_squared + EPS);
         if (icon_ssa <= r_ssaDISCARD) return;
-        ShaderElement* shader = RImplementation.rimp_select_sh_dynamic(pVisual, distance_squared + EPS);
+        ShaderElement* shader = RImplementation.rimp_select_sh_dynamic(pVisual, distance_squared + EPS, i_phase);
         if (!shader) return;
 #endif
         owned_transforms.push_back(*xform);
@@ -158,7 +175,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	// an object the game does not draw goes to the object mask alone
 	if (bus_mask_only)
 	{
-		if (ShaderElement* sh = RImplementation.rimp_select_sh_dynamic(pVisual, distSQ))
+		if (ShaderElement* sh = RImplementation.rimp_select_sh_dynamic(pVisual, distSQ, i_phase))
 			bus_hidden.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh, false, val_fCustomFOV, val_busTag);
 		return;
 	}
@@ -179,7 +196,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	}
 
 	// Select shader
-	ShaderElement* sh = RImplementation.rimp_select_sh_dynamic(pVisual, distSQ);
+	ShaderElement* sh = RImplementation.rimp_select_sh_dynamic(pVisual, distSQ, i_phase);
 
 	if (0==sh)
 		return;
@@ -419,7 +436,7 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual, bool pre
 	}
 
 	float distSQ;
-	float SSA = CalcSSA(distSQ, pVisual->vis.sphere.P, pVisual);
+	float SSA = StaticSSA(*this, distSQ, pVisual);
     Flags16& flags = pVisual->flags;
     ShaderElement* sh_d = &*pVisual->shader->E[4];
     // prefiltered: prefilter_static made the size and depth tests below already
@@ -468,7 +485,7 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual, bool pre
 		RGraph.mapStaticSorted.Distort.emplace_back(distSQ, SSA, nullptr, pVisual, &Fidentity, sh_d, false);
 
 	// Select shader
-	ShaderElement* sh = RImplementation.rimp_select_sh_static(pVisual, distSQ);
+	ShaderElement* sh = RImplementation.rimp_select_sh_static(pVisual, distSQ, i_phase);
 
 	if (0 == sh)
 		return;
@@ -585,6 +602,23 @@ void CDSGraphManager::AddToRenderQueue(R_dsgraph::RenderQueue& queue, const R_ds
 		}
 	}
 
+#if RENDER == R_R4
+	if (shadow_textures_ready)
+	{
+		const auto* textures = pass.T._get();
+		if (textures && (queue.empty() || queue.back().pTextures != textures))
+		{
+			for (const auto& entry : *textures)
+			{
+				if (auto* texture = entry.second._get(); texture && !texture->can_bind_async())
+				{
+					shadow_textures_ready = false;
+					break;
+				}
+			}
+		}
+	}
+#endif
 	queue.emplace_back(item, pass);
 }
 
@@ -644,7 +678,12 @@ void CDSGraphManager::add_Dynamic(IRenderVisual* piVisual, Fmatrix* xform)
 			add_Dynamic(pV->m_lod, xform);
 		else
 		{
-			if (get_UI3D() || ((val_busTag & ~ShaderBus::hud_mask_bits) && bus_mask_runs()))
+			// R1 redraws the same pose for local lights after the base pass.
+			if (
+#if RENDER==R_R1
+				i_phase == CRender::PHASE_NORMAL ||
+#endif
+				get_UI3D() || ((val_busTag & ~ShaderBus::hud_mask_bits) && bus_mask_runs()))
 				pV->CalculateBones(TRUE);
 			if (!get_UI3D() && i_mask[CDSGraphManager::fl_normal] && !bus_mask_only)
 				pV->CalculateWallmarks();
@@ -712,7 +751,12 @@ void CDSGraphManager::add_Dynamic(dxRender_Visual* pVisual, Fmatrix* xform)
 			add_Dynamic(pV->m_lod, xform);
 		else
 		{
-			if (get_UI3D() || ((val_busTag & ~ShaderBus::hud_mask_bits) && bus_mask_runs()))
+			// R1 redraws the same pose for local lights after the base pass.
+			if (
+#if RENDER==R_R1
+				i_phase == CRender::PHASE_NORMAL ||
+#endif
+				get_UI3D() || ((val_busTag & ~ShaderBus::hud_mask_bits) && bus_mask_runs()))
 				pV->CalculateBones(TRUE);
 			if (!get_UI3D() && i_mask[CDSGraphManager::fl_normal] && !bus_mask_only)
 				pV->CalculateWallmarks();
@@ -764,7 +808,7 @@ void CDSGraphManager::add_Static(IRenderVisual* piVisual, CFrustum& frustum, u32
 	if (fcvNone == VIS)
 		return;
 
-	if (R4FullDetailRejectStatic(pVisual, i_mask[CDSGraphManager::fl_normal]))
+	if (R4FullDetailRejectStatic(*this, pVisual, i_mask[CDSGraphManager::fl_normal]))
 		return;
 
 #if RENDER!=R_R1
@@ -793,7 +837,7 @@ void CDSGraphManager::add_Static(IRenderVisual* piVisual, CFrustum& frustum, u32
 	{
 		FLOD* pV = (FLOD*)pVisual;
 		float D;
-		float ssa = CalcSSA(D, pV->vis.sphere.P, pV) * pV->lod_factor;
+		float ssa = StaticSSA(*this, D, pV) * pV->lod_factor;
 
 		if (ssa < r_ssaLOD_A)
 		{
@@ -881,7 +925,7 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 	if (!anyVisible)
 		return;
 
-	if (R4FullDetailRejectStatic(pVisual, i_mask[CDSGraphManager::fl_normal]))
+	if (R4FullDetailRejectStatic(*this, pVisual, i_mask[CDSGraphManager::fl_normal]))
 		return;
 
 #if RENDER!=R_R1
@@ -909,7 +953,7 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 	{
 		FLOD* pV = (FLOD*)pVisual;
 		float D;
-		float ssa = CalcSSA(D, pV->vis.sphere.P, pV) * pV->lod_factor;
+		float ssa = StaticSSA(*this, D, pV) * pV->lod_factor;
 
 		if (ssa < r_ssaLOD_A)
 		{
@@ -940,7 +984,7 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 
 void CDSGraphManager::add_leaf_Static(dxRender_Visual* pVisual)
 {
-	if (R4FullDetailRejectStatic(pVisual, i_mask[CDSGraphManager::fl_normal]))
+	if (R4FullDetailRejectStatic(*this, pVisual, i_mask[CDSGraphManager::fl_normal]))
 		return;
 
 #if RENDER!=R_R1
@@ -962,7 +1006,7 @@ void CDSGraphManager::add_leaf_Static(dxRender_Visual* pVisual)
 	{
 		FLOD* pV = (FLOD*)pVisual;
 		float D;
-		float ssa = CalcSSA(D, pV->vis.sphere.P, pV) * pV->lod_factor;
+		float ssa = StaticSSA(*this, D, pV) * pV->lod_factor;
 
 		if (ssa < r_ssaLOD_A)
 		{

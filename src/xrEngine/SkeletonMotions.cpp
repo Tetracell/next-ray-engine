@@ -278,6 +278,7 @@ MotionVec* motions_value::bone_motions(shared_str bone_name)
 }
 
 //-----------------------------------
+
 motions_container::motions_container()
 {
 }
@@ -301,11 +302,15 @@ bool motions_container::has(shared_str key)
 
 motions_value* motions_container::dock(shared_str key, IReader* data, vecBones* bones)
 {
+	// The reference is counted under the lock, so clean() cannot delete the set before the caller holds it
 	{
 		xrCriticalSectionGuard g(&cs);
 		SharedMotionsMapIt I = container.find(key);
 		if (I != container.end())
+		{
+			I->second->m_dwReference++;
 			return I->second;
+		}
 	}
 
 	// Not docked yet: parse outside the lock (tens of ms for a big OMF), then publish under it
@@ -328,9 +333,11 @@ motions_value* motions_container::dock(shared_str key, IReader* data, vecBones* 
 		{
 			// another thread docked the same set while we were parsing ours
 			motions_value* other = I->second;
+			other->m_dwReference++;
 			xr_delete(fresh);
 			return other;
 		}
+		fresh->m_dwReference++;
 		container.insert(mk_pair(key, fresh));
 	}
 	return fresh;
@@ -373,6 +380,7 @@ void motions_container::clean(bool force_destroy)
 
 void motions_container::dump()
 {
+	xrCriticalSectionGuard g(&cs);
 	SharedMotionsMapIt it = container.begin();
 	SharedMotionsMapIt _E = container.end();
 	Log("--- motion container --- begin:");
@@ -380,7 +388,7 @@ void motions_container::dump()
 	for (u32 k = 0; it != _E; k++, it++)
 	{
 		sz += it->second->mem_usage();
-		Msg("#%3d: [%3d/%5d Kb] - %s", k, u32(it->second->m_dwReference), it->second->mem_usage() / 1024, it->first.c_str());
+		Msg("#%3d: [%3d/%5d Kb] - %s", k, it->second->m_dwReference.load(), it->second->mem_usage() / 1024, it->first.c_str());
 	}
 	Msg("--- items: %d, mem usage: %d Kb ", container.size(), sz / 1024);
 	Log("--- motion container --- end.");
@@ -418,11 +426,14 @@ bool CMotionDef::StopAtEnd()
 	return !!(flags & esmStopAtEnd);
 }
 
+bool CMotionDef::SkipFirstFrame()
+{
+    return !!(flags & esmSkipFirstFrame);
+}
+
 bool shared_motions::create(shared_str key, IReader* data, vecBones* bones)
 {
 	motions_value* v = g_pMotionsContainer->dock(key, data, bones);
-	if (0 != v)
-		v->m_dwReference++;
 	destroy();
 	p_ = v;
 	return (0 != v);

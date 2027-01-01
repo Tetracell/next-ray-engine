@@ -99,6 +99,10 @@ xr_token qmsaa__atest_token [ ] = {
 };
 
 u32 ps_r3_minmax_sm = 3; //	=	0;
+
+#if defined(USE_DX10) || defined(USE_DX11)
+int ps_r3_depth_clip = 1; // see xrRender_console.h
+#endif
 xr_token qminmax_sm_token [ ] = {
 	{"off", 0},
 	{"on", 1},
@@ -218,6 +222,27 @@ int ps_r1_SoftwareSkinning = 0; // r1-only
 float ps_r2_ssaLOD_A = 64.f;
 float ps_r2_ssaLOD_B = 48.f;
 BOOL ps_r2_particle_dt = FALSE;
+int ps_r2_mt_calculate = 1;
+int ps_r2_mt_visibility_overlap = 1;
+int ps_r2_mt_light_queries = 1;
+int ps_r2_mt_light_query_overlap = 1;
+int ps_r2_mt_light_query_workers = 2;
+int ps_r2_mt_render = 1;
+int ps_r2_mt_render_sun_early = 1;
+int ps_r2_mt_render_sun_task = 1;
+int ps_r2_mt_render_details = 1;
+int ps_r2_mt_render_lights = 1;
+int ps_r2_mt_render_light_uncached = 1;
+int ps_r2_mt_render_light_pipeline = 1;
+int ps_r2_mt_render_light_retained = 1;
+int ps_r2_mt_render_light_grass = 1;
+int ps_r2_mt_render_spots = 1;
+int ps_r2_mt_render_spots_volumetric = 1;
+int ps_r2_mt_visibility_early = 1;
+int ps_r2_mt_render_static_early = 1;
+int ps_r2_mt_render_static = 1;
+int ps_r2_mt_render_static_adaptive = 1;
+int ps_r2_mt_render_static_workers = 5;
 
 // R2-specific
 Flags32 ps_r2_ls_flags = {
@@ -608,7 +633,8 @@ int ps_r__tex_evict_interval   = 600;
 //AVO: detail draw radius
 Flags32 ps_common_flags = {0}; // r1-only
 u32 ps_steep_parallax = 0;
-int ps_r__detail_radius = 49;
+int ps_r__detail_hom_groups = 1;
+int ps_r__detail_radius = 50;
 #ifdef DETAIL_RADIUS // управление радиусом отрисовки травы
 u32 dm_size = 24;
 u32 dm_cache1_line = 12; //dm_size*2/dm_cache1_count
@@ -642,6 +668,7 @@ float ps_r2_gloss_min = 0.0f;
 // demonized
 BOOL occq_debug = FALSE;
 BOOL r_blood_decals_on_objects = FALSE;
+int r2_detail_instancing_buffer_size = 8192;
 
 int opt_static = 2;
 int opt_dynamic = 2;
@@ -1067,7 +1094,7 @@ public:
 
 	virtual void Execute(LPCSTR args)
 	{
-		RCache.RestoreQuadIBData();
+		dxRenderDeviceRender::Instance().RestoreQuadIBData();
 	}
 };
 
@@ -1184,12 +1211,12 @@ public :
 
 	virtual void Execute(LPCSTR args)
 	{
-		u32 m_base = 0;
+		u64 m_base = 0;
 		u32 c_base = 0;
-		u32 m_lmaps = 0;
+		u64 m_lmaps = 0;
 		u32 c_lmaps = 0;
 
-		dxRenderDeviceRender::Instance().ResourcesGetMemoryUsage(m_base, c_base, m_lmaps, c_lmaps);
+		const bool textures_measured = dxRenderDeviceRender::Instance().ResourcesGetMemoryUsage(m_base, c_base, m_lmaps, c_lmaps);
 
 		Msg("memory usage  mb \t \t video    \t managed      \t system \n");
 
@@ -1210,7 +1237,10 @@ public :
 		Msg("index buffer      \t \t %f \t %f \t %f ", ib_video, ib_managed, ib_system);
 
 		float textures_managed = (float)(m_base + m_lmaps) / 1024 / 1024;
-		Msg("textures          \t \t %f \t %f \t %f ", 0.f, textures_managed, 0.f);
+		if (textures_measured)
+			Msg("textures          \t \t %f \t %f \t %f ", 0.f, textures_managed, 0.f);
+		else
+			Msg("textures          \t \t unavailable, left out of the total");
 
 		float rt_video = (float)HW.stats_manager.memory_usage_summary[enum_stats_buffer_type_rtarget][D3DPOOL_DEFAULT] /
 			1024 / 1024;
@@ -1722,10 +1752,10 @@ public:
 			if (l->registered)
 				Msg("[SHADER-BUS] bus_%s owner '%s' = %s %s [%s changes %d writes %d bound frame %d]%s",
 				    l->id.c_str(), l->owner.c_str(), ShaderBus::value_text(l, l->bound, value), l->description.c_str(),
-				    l->is_forced ? "forced" : "registered", l->changes, l->writes, l->bound_frame, tags);
+				    l->is_forced ? "forced" : "registered", l->changes, l->writes, l->bound_frame.load(std::memory_order_relaxed), tags);
 			else
 				Msg("[SHADER-BUS] bus_%s declared by shaders, not registered [%s changes %d writes %d bound frame %d]%s",
-				    l->id.c_str(), l->is_forced ? "forced" : "declared", l->changes, l->writes, l->bound_frame, tags);
+				    l->id.c_str(), l->is_forced ? "forced" : "declared", l->changes, l->writes, l->bound_frame.load(std::memory_order_relaxed), tags);
 		}
 
 		for (u32 i = 0; i < sizeof(legacy_lanes) / sizeof(legacy_lanes[0]); ++i)
@@ -1954,6 +1984,7 @@ void xrRender_initconsole()
 	//.	CMD4(CCC_Float,		"r__geometry_lod_pow",	&ps_r__LOD_Power,			0,		2		);
 
 	//.	CMD4(CCC_Float,		"r__detail_density",	&ps_r__Detail_density,		.05f,	0.99f	);
+	CMD4(CCC_Integer, "r__detail_hom_groups", &ps_r__detail_hom_groups, 0, 1);
 	CMD4(CCC_Float, "r__detail_density", &ps_current_detail_density/*&ps_r__Detail_density*/, 0.04f/*.2f*/, 1.f);
 	//AVO: extended from 0.2 to 0.04 and replaced variable
 	CMD4(CCC_Float, "r__detail_height", &ps_current_detail_height, 0.5f, 2.0f);
@@ -2042,6 +2073,30 @@ void xrRender_initconsole()
 	CMD3(CCC_Token, "r_screenshot_mode", &ps_r_screenshot_token, screenshot_mode_token);
 
 	CMD3(CCC_Mask, "r2_mt", &ps_r2_ls_flags, R2FLAG_EXP_MT_CALC);
+	CMD4(CCC_Integer, "r2_mt_calculate", &ps_r2_mt_calculate, 0, 1);
+	CMD4(CCC_Integer, "r2_mt_light_queries", &ps_r2_mt_light_queries, 0, 1);
+	CMD4(CCC_Integer, "r2_mt_light_query_overlap", &ps_r2_mt_light_query_overlap, 0, 1);
+	CMD4(CCC_Integer, "r2_mt_light_query_workers", &ps_r2_mt_light_query_workers, 1, 4);
+#if RENDER == R_R4
+	CMD4(CCC_Integer, "r2_mt_visibility_early", &ps_r2_mt_visibility_early, 0, 1);
+	CMD4(CCC_Integer, "r2_mt_render_static_early", &ps_r2_mt_render_static_early, 0, 1);
+	CMD4(CCC_Integer, "r2_mt_render", &ps_r2_mt_render, 0, 1);
+	CMD4(CCC_Integer, "r2_mt_render_sun_early", &ps_r2_mt_render_sun_early, 0, 1);
+	CMD4(CCC_Integer, "r2_mt_render_sun_task", &ps_r2_mt_render_sun_task, 0, 1);
+	CMD4(CCC_Integer, "r2_mt_render_details", &ps_r2_mt_render_details, 0, 1);
+	CMD4(CCC_Integer, "r2_mt_render_lights", &ps_r2_mt_render_lights, 0, 1);
+	CMD4(CCC_Integer, "r2_mt_render_light_uncached", &ps_r2_mt_render_light_uncached, 0, 1);
+
+    // Always active, uncomment to make it toggleable
+	//CMD4(CCC_Integer, "r2_mt_render_light_pipeline", &ps_r2_mt_render_light_pipeline, 0, 1);
+	//CMD4(CCC_Integer, "r2_mt_render_light_retained", &ps_r2_mt_render_light_retained, 0, 1);
+
+	CMD4(CCC_Integer, "r2_mt_render_light_grass", &ps_r2_mt_render_light_grass, 0, 1);
+	CMD4(CCC_Integer, "r2_mt_render_spots", &ps_r2_mt_render_spots, 0, 1);
+	CMD4(CCC_Integer, "r2_mt_render_spots_volumetric", &ps_r2_mt_render_spots_volumetric, 0, 1);
+	CMD4(CCC_Integer, "r2_mt_render_static", &ps_r2_mt_render_static, 0, 1);
+	CMD4(CCC_Integer, "r2_mt_render_static_workers", &ps_r2_mt_render_static_workers, 2, RenderContext::SceneStaticCount);
+#endif
 
 #ifdef DEBUG
 	CMD3(CCC_Mask,		"r2_use_nvdbt",			&ps_r2_ls_flags,			R2FLAG_USE_NVDBT);
@@ -2485,6 +2540,9 @@ void xrRender_initconsole()
 	CMD3(CCC_Mask, "r2_steep_parallax", &ps_r2_ls_flags, R2FLAG_STEEP_PARALLAX);
 	CMD3(CCC_Mask, "r2_detail_bump", &ps_r2_ls_flags, R2FLAG_DETAIL_BUMP);
 
+    // demonized: configurable grass buffer size
+    CMD4(CCC_Integer, "r2_detail_instancing_buffer_size", &r2_detail_instancing_buffer_size, 64, 8192);
+
 	CMD3(CCC_Token, "r2_sun_quality", &ps_r_sun_quality, qsun_quality_token);
 
 	//	Igor: need restart
@@ -2500,11 +2558,14 @@ void xrRender_initconsole()
 	//CMD3(CCC_Mask,		"r3_msaa_alphatest",			&ps_r2_ls_flags,			(u32)R3FLAG_MSAA_ALPHATEST);
 	CMD3(CCC_Token, "r3_msaa_alphatest", &ps_r3_msaa_atest, qmsaa__atest_token);
 	CMD3(CCC_Token, "r3_minmax_sm", &ps_r3_minmax_sm, qminmax_sm_token);
+#if defined(USE_DX10) || defined(USE_DX11)
+	CMD4(CCC_Integer, "r3_depth_clip", &ps_r3_depth_clip, 0, 1);
+#endif
 
 	CMD3(CCC_Mask, "r__fast_details_update" ,&ps_r2_ls_flags_ext, R2FLAGEXT_FAST_DETAILS_UPDATE);
 
 #ifdef DETAIL_RADIUS
-	CMD4(CCC_detail_radius, "r__detail_radius", &ps_r__detail_radius, 0, 250);
+	CMD4(CCC_detail_radius, "r__detail_radius", &ps_r__detail_radius, 10, 350);
 	CMD3(CCC_Mask, "r__clear_models_on_unload", &psDeviceFlags2, rsClearModels); //Alundaio
 	CMD3(CCC_Mask, "r__clear_resources_on_unload", &psDeviceFlags2, rsClearAllResources);
 	CMD4(CCC_Integer, "r__tex_evict_enabled",    &ps_r__tex_evict_enabled,    0,   1    );
