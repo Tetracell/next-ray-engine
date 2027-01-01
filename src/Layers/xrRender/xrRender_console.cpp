@@ -728,23 +728,9 @@ public:
 	CCC_IntegerNotSaved(LPCSTR N, int* V, int _min, int _max) : CCC_Integer(N, V, _min, _max) {}
 	virtual void Save(IWriter*) {}
 };
-namespace tex_stream { void start_stats(float seconds); }
-extern int ps_r4_sky_on_demand;
-extern int ps_r4_tex_stream;
-extern int ps_r4_tex_stream_keep;
 extern int ps_r4_lights_parallel_query;
 extern int ps_r4_main_parallel_cull;
 
-class CCC_TexStreamStats : public IConsole_Command
-{
-public:
-	CCC_TexStreamStats(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
-	virtual void Execute(LPCSTR args)
-	{
-		const float seconds = float(atof(args));
-		tex_stream::start_stats(seconds > 0.f ? _min(seconds, 120.f) : 10.f);
-	}
-};
 namespace sun_receivers { void start_stats(float seconds); }
 extern int ps_r4_sun_caster_cull;
 
@@ -2193,10 +2179,6 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_shader_progress", &ps_r4_shader_progress, 0, 1); // shader compilation progress window at the game start
 	CMD4(CCC_Integer, "r4_shader_patches", &ps_r4_shader_patches, 0, 0xFFF); // patch mod shader changes in use (bits), vid_restart
 	CMD1(CCC_FramePacingStats, "stat_frame_pacing");
-	CMD1(CCC_TexStreamStats, "stat_tex_stream");
-	CMD4(CCC_Integer, "r4_sky_on_demand", &ps_r4_sky_on_demand, 0, 1); // read when the weathers are created
-	CMD4(CCC_Integer, "r4_tex_stream", &ps_r4_tex_stream, 0, 1); // read when textures load (next level load)
-	CMD4(CCC_Integer, "r4_tex_stream_keep", &ps_r4_tex_stream_keep, 5, 600); // seconds a streamed texture stays whole unused
 	CMD4(CCC_Integer, "r4_lights_parallel_query", &ps_r4_lights_parallel_query, 0, 1);
 	CMD4(CCC_Integer, "r4_light_smap_keep", &light_smap_keep::ps_keep, 0, 1);
 	CMD4(CCC_Integer, "r4_light_smap_keep_trees", &light_smap_keep::ps_keep_trees, 0, 500);

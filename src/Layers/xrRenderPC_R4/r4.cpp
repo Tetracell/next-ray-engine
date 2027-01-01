@@ -645,8 +645,6 @@ void CRender::create()
 
 namespace hiz { void destroy(); }
 
-namespace tex_streaming { void update(); void clear(); } // dx10SH_Texture.cpp
-
 namespace shader_warmup { void stop(); }
 namespace shader_precompile { void stop(); }
 extern void tree_instancing_reset();
@@ -656,7 +654,6 @@ void CRender::destroy()
 	tree_instancing_reset();
 	shader_warmup::stop(); // before the device goes
 	shader_precompile::stop();
-	tex_streaming::clear();
 	hiz::destroy();
 	light_smap_keep::destroy();
 	m_bMakeAsyncSS = false;
@@ -685,21 +682,10 @@ void CRender::destroy()
 
 void CRender::reset_begin()
 {
-<<<<<<< HEAD
 	tree_instancing_reset();
-    //AVO: let's reload details while changed details options on vid_restart
-    if (b_loaded && ((dm_current_size != dm_size) || (ps_r__Detail_density != ps_current_detail_density) || (
-        ps_r__Detail_height != ps_current_detail_height)))
-    {
-        Details->Unload();
-        xr_delete(Details);
-    }
-    //-AVO
-=======
 	discard_calculations();
 	GMUI3D.clear();
 	dxRenderDeviceRender::Instance().Resources->reset_begin();
->>>>>>> origin/dev-preformat
 
 	//AVO: let's reload details while changed details options on vid_restart
 	if (b_loaded && ((dm_current_size != dm_size) || (ps_r__Detail_density != ps_current_detail_density) || (
@@ -1149,7 +1135,6 @@ void CRender::OnFrame()
 	PROF_EVENT("CRender::OnFrame()", PROF_CAT(Rendering));
 	shader_warmup::start_once();
 	shader_precompile::update(shader_warmup::s_variant);
-	tex_streaming::update();
 	
 	Models->DeleteQueue();
 
@@ -2596,7 +2581,6 @@ HRESULT CRender::shader_compile(
 	if (useGeneratedShaderCache)
 		source_crc = getShaderSourceCrc32(pSrcData, SrcDataLen, ::Render->getShaderPath());
 
-<<<<<<< HEAD
 	// Pre-compilation: the cache file only, S_FALSE when compiled
 	if (shader_precompile::t_ahead)
 	{
@@ -2607,7 +2591,7 @@ HRESULT CRender::shader_compile(
 		_result = D3DCompile(pSrcData, SrcDataLen, "", defines, &Includer, pFunctionName, pTarget, Flags, 0, &code, &errors);
 		if (SUCCEEDED(_result))
 		{
-			IWriter* file = FS.w_open(file_name);
+			IWriter* file = FS.w_open_optional(file_name);
 			if (useGeneratedShaderCache)
 				file->w_u32(source_crc); // as the compile below writes it
 			file->w_u32(crc32(code->GetBufferPointer(), code->GetBufferSize()));
@@ -2631,14 +2615,9 @@ HRESULT CRender::shader_compile(
 			shader_progress::stall_wait(wait.GetElapsed_sec() * 1000.f);
 	}
 
-	if (FS.exist(file_name))
-	{
-		PROF_EVENT("shader_compile: from the cache");
-		IReader* file = FS.r_open(file_name);
-=======
 	if (IReader* file = FS.r_open_optional(file_name))
 	{
->>>>>>> origin/dev-preformat
+		PROF_EVENT("shader_compile: from the cache");
 		if (useGeneratedShaderCache)
 		{
 			if (file->length() > 8)
@@ -2698,12 +2677,8 @@ HRESULT CRender::shader_compile(
 		shader_progress::stall_compile(compile_time.GetElapsed_sec() * 1000.f);
 		if (SUCCEEDED(_result))
 		{
-<<<<<<< HEAD
 			shader_progress::compiled();
-			IWriter* file = FS.w_open(file_name);
-=======
 			IWriter* file = FS.w_open_optional(file_name);
->>>>>>> origin/dev-preformat
 
 			u32 const crc = crc32(pShaderBuf->GetBufferPointer(), pShaderBuf->GetBufferSize());
 

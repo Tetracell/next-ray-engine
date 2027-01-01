@@ -35,14 +35,8 @@ void CRenderTarget::phase_scene_prepare()
 // begin
 void CRenderTarget::phase_scene_begin()
 {
-<<<<<<< HEAD
-	SSManager.SetMaxAnisotropyAndMipLODBias(ps_r__tf_Anisotropic, ps_r__tf_Mipbias);
-	
-	ID3DDepthStencilView* pZB = HW.pBaseZB;
-=======
 	bind_scene_targets(RCache);
 }
->>>>>>> origin/dev-preformat
 
 void CRenderTarget::bind_scene_targets(CBackend& cmd_list)
 {
@@ -60,11 +54,7 @@ void CRenderTarget::bind_scene_targets(CBackend& cmd_list)
 
 void CRenderTarget::disable_aniso()
 {
-<<<<<<< HEAD
-	SSManager.SetMaxAnisotropyAndMipLODBias(1, ps_r__tf_Mipbias);
-=======
 	SSManager.SetAnisotropyEnabled(CHW::IMM_CTX_ID, false);
->>>>>>> origin/dev-preformat
 }
 
 // end

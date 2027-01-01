@@ -466,18 +466,6 @@ void CDetailManager::hw_Render_dump(CBackend& cmd_list, const Fvector4& consts, 
 									u32 phase, light* L, CDSGraphManager* shadow_graph)
 #endif
 {
-<<<<<<< HEAD
-	const bool shadow_pass = RImplementation.phase == CRender::PHASE_SMAP;
-	if (shadow_pass && var_id == 0)
-		return;
-
-	auto* const outdoor = RImplementation.pOutdoorSector;
-	if (!RImplementation.GMBase.is_sector_visible(outdoor) ||
-		(shadow_pass && L && !L->GMLight.is_sector_visible(outdoor)))
-		return;
-
-=======
->>>>>>> origin/dev-preformat
 	static shared_str strConsts("consts");
 	static shared_str strWave("wave");
 	static shared_str strDir2D("dir2D");
@@ -731,11 +719,6 @@ void CDetailManager::hw_Render_dump(CBackend& cmd_list, const Fvector4& consts, 
 						if (shadow_pass && L && L->position.distance_to_sqr(Instance.position) >= _sqr(L->range))
 							continue;
 
-<<<<<<< HEAD
-						u32 base = dwBatch * 4;
-
-						Instance.alpha += GoToValue(Instance.alpha, Instance.alpha_target);
-=======
 						if (phase == CRender::PHASE_SMAP && L)
 						{
 							CDSGraphManager& light_graph = shadow_graph ? *shadow_graph : L->GMLight;
@@ -752,7 +735,6 @@ void CDetailManager::hw_Render_dump(CBackend& cmd_list, const Fvector4& consts, 
 							cmd_list.get_ConstantDirect(strArray, dwCapacity * sizeof(InstanceDataDX10), (void**)&c_storage, 0, 0);
 						}
 						if (!c_storage) continue;
->>>>>>> origin/dev-preformat
 
 						float scale = 1.f;
 

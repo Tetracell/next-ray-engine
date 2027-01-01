@@ -356,11 +356,7 @@ public:
 	void calculate_sun_cascades();
 	void begin_smap_pass(u32 cascade_ind, bool translucent_shadows);
 	void render_sun_cascade(u32 cascade_ind);
-<<<<<<< HEAD
-	void render_sun_cascade_sss24(u32 cascade_ind); // R_sun.cpp, with Screen Space Shaders 24 (o.ssfx_core)
-=======
 	void accumulate_cascade(u32 cascade_ind);
->>>>>>> origin/dev-preformat
 	void init_cacades();
 	void render_sun_cascades();
 	void sync_sun_cascades();

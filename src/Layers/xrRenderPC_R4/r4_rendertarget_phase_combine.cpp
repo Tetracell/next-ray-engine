@@ -346,15 +346,9 @@ void CRenderTarget::phase_combine()
 	{
 		PIX_EVENT(copy_generic_temp);
 		if (!RImplementation.o.dx10_msaa)
-<<<<<<< HEAD
-			HW.pContext->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0->pSurface);
-		else
-			HW.pContext->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0_r->pSurface);
-=======
 			HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0->pSurface);
 		else
 			HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0_r->pSurface);
->>>>>>> origin/dev-preformat
 	}
 
 	if (RImplementation.o.ssfx_ssr && !Device.m_SecondViewport.IsSVPFrame())
@@ -393,11 +387,7 @@ void CRenderTarget::phase_combine()
 		set_viewport_size(HW.get_context(CHW::IMM_CTX_ID), w, h);
 
 		// Save Frame
-<<<<<<< HEAD
-		HW.pContext->CopyResource(rt_ssfx_water->pSurface, rt_ssfx_temp->pSurface);
-=======
 		HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_ssfx_water->pSurface, rt_ssfx_temp->pSurface);
->>>>>>> origin/dev-preformat
 
         phase_ssfx_rain_ripples();
 
@@ -448,26 +438,16 @@ void CRenderTarget::phase_combine()
 	}
 
 	/*if (ssfx_PrevPos_Requiered)
-<<<<<<< HEAD
-		HW.pContext->CopyResource(rt_ssfx_prevPos->pSurface, rt_Position->pSurface);*/
-=======
 		HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_ssfx_prevPos->pTexture->surface_get(), rt_Position->pTexture->surface_get());*/
->>>>>>> origin/dev-preformat
 
 	// Update rt_Generic_temp ( rain and water )
 	if (RImplementation.o.ssfx_glass)
 	{
 		PIX_EVENT(copy_glass);
 		if (!RImplementation.o.dx10_msaa)
-<<<<<<< HEAD
-			HW.pContext->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0->pSurface);
-		else
-			HW.pContext->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0_r->pSurface);
-=======
 			HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0->pSurface);
 		else
 			HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0_r->pSurface);
->>>>>>> origin/dev-preformat
 	}
 
 	// Forward rendering
@@ -510,15 +490,9 @@ void CRenderTarget::phase_combine()
 	{
 		PIX_EVENT(resolve_msaa);
 		// we need to resolve rt_Generic_1 into rt_Generic_1_r
-<<<<<<< HEAD
-		HW.pContext->ResolveSubresource(rt_Generic_1->pSurface, 0,
-		                                rt_Generic_1_r->pSurface, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
-		HW.pContext->ResolveSubresource(rt_Generic_0->pSurface, 0,
-=======
 		HW.get_context(CHW::IMM_CTX_ID)->ResolveSubresource(rt_Generic_1->pSurface, 0,
 		                                rt_Generic_1_r->pSurface, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
 		HW.get_context(CHW::IMM_CTX_ID)->ResolveSubresource(rt_Generic_0->pSurface, 0,
->>>>>>> origin/dev-preformat
 		                                rt_Generic_0_r->pSurface, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
 	}
 
@@ -609,25 +583,6 @@ void CRenderTarget::phase_combine()
 	if (!Device.m_SecondViewport.IsSVPFrame()) // Temp fix for blur buffer and SVP
 		{ PIX_EVENT(phase_blur); phase_blur(); }
 
-<<<<<<< HEAD
-	//Compute bloom (new)
-	if (RImplementation.o.ssfx_bloom)
-	{
-		if (!Device.m_SecondViewport.IsSVPFrame())
-			{ PIX_EVENT(phase_ssfx_bloom); phase_ssfx_bloom(); }
-		else
-			HW.pContext->ClearRenderTargetView(rt_ssfx_bloom1->pRT, ColorRGBA);
-	}
-	else
-	{
-		{ PIX_EVENT(phase_pp_bloom); phase_pp_bloom(); }
-	}
-	
-	if (ps_r2_ls_flags.test(R2FLAG_DOF))
-	{	
-		{ PIX_EVENT(phase_dof); phase_dof(); }
-	}
-=======
         //Compute bloom (new)
         /* if (RImplementation.o.ssfx_bloom)
         {
@@ -641,7 +596,12 @@ void CRenderTarget::phase_combine()
             PIX_EVENT(phase_pp_bloom);
             phase_pp_bloom();
         }
->>>>>>> origin/dev-preformat
+
+        if (ps_r2_ls_flags.test(R2FLAG_DOF))
+        {
+            PIX_EVENT(phase_dof);
+            phase_dof();
+        }
 
 	{ PIX_EVENT(phase_lut); phase_lut(); }	
 
@@ -680,13 +640,7 @@ void CRenderTarget::phase_combine()
         // Reset to Target Resolution
         Device.dwWidth = Device.Target_Width;
         Device.dwHeight = Device.Target_Height;
-<<<<<<< HEAD
-        if (RImplementation.o.ssfx_core)
-        	RCache.constants_epoch++; // per-frame constants (screen_res) again for the new size
-        set_viewport_size(HW.pContext, Device.dwWidth, Device.dwHeight);
-=======
         set_viewport_size(HW.get_context(CHW::IMM_CTX_ID), Device.dwWidth, Device.dwHeight);
->>>>>>> origin/dev-preformat
 
         if (ps_ssfx_upscaler <= Device.Upscalers::NONE || RImplementation.o.dx10_msaa)
         {
@@ -705,13 +659,8 @@ void CRenderTarget::phase_combine()
             // Update rt_tempzb
             ID3DResource *zbuffer_res;
             HW.pBaseZB->GetResource(&zbuffer_res);
-<<<<<<< HEAD
-            HW.pContext->CopyResource(RImplementation.Target->rt_tempzb->pSurface, zbuffer_res);
-            zbuffer_res->Release();
-=======
             HW.get_context(CHW::IMM_CTX_ID)->CopyResource(RImplementation.Target->rt_tempzb->pSurface, zbuffer_res);
             _RELEASE(zbuffer_res);
->>>>>>> origin/dev-preformat
 
             //phase_ssfx_upscale_prepare();
 
@@ -799,11 +748,7 @@ void CRenderTarget::phase_combine()
         if (ssfx_PrevPos_Requiered)
         {
             PIX_EVENT(copy_prev_pos);
-<<<<<<< HEAD
-            HW.pContext->CopyResource(rt_ssfx_prevPos->pSurface, rt_Position->pSurface);
-=======
             HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_ssfx_prevPos->pSurface, rt_Position->pSurface);
->>>>>>> origin/dev-preformat
         }
 
         // Render stuff after upscaling
@@ -817,13 +762,7 @@ void CRenderTarget::phase_combine()
         {
             Device.dwWidth = Device.Real_Width;
             Device.dwHeight = Device.Real_Height;
-<<<<<<< HEAD
-            if (RImplementation.o.ssfx_core)
-            	RCache.constants_epoch++; // per-frame constants (screen_res) again for the new size
-            set_viewport_size(HW.pContext, Device.Real_Width, Device.Real_Height);
-=======
             set_viewport_size(HW.get_context(CHW::IMM_CTX_ID), Device.Real_Width, Device.Real_Height);
->>>>>>> origin/dev-preformat
 
             phase_blur();
 
@@ -840,13 +779,7 @@ void CRenderTarget::phase_combine()
 
             Device.dwWidth = Device.Target_Width;
             Device.dwHeight = Device.Target_Height;
-<<<<<<< HEAD
-            if (RImplementation.o.ssfx_core)
-            	RCache.constants_epoch++; // per-frame constants (screen_res) again for the new size
-            set_viewport_size(HW.pContext, Device.dwWidth, Device.dwHeight);
-=======
             set_viewport_size(HW.get_context(CHW::IMM_CTX_ID), Device.dwWidth, Device.dwHeight);
->>>>>>> origin/dev-preformat
 
             if (!RImplementation.o.ssfx_bloom) // Vanilla Bloom after resolution restore
                 phase_pp_bloom();
@@ -1028,15 +961,6 @@ void CRenderTarget::phase_combine()
 		// TODO: we should be able to avoid a copy if both are enabled
 		if (ps_r4_hdr10_bloom_on) {
 			PIX_EVENT(phase_hdr10_bloom);
-<<<<<<< HEAD
-			HW.pContext->CopyResource(rt_Generic_0->pSurface, rt_Color->pSurface);
-			{ PIX_EVENT(phase_hdr10_bloom); phase_hdr10_bloom(); } // samples from rt_Generic_0, writes to rt_Color
-		}
-		if (ps_r4_hdr10_flare_on) {
-			PIX_EVENT(phase_hdr10_lens_flare);
-			HW.pContext->CopyResource(rt_Generic_0->pSurface, rt_Color->pSurface);
-			{ PIX_EVENT(phase_hdr10_lens_flare); phase_hdr10_lens_flare(); } // samples from rt_Generic_0, writes to rt_Color
-=======
 			HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_0->pSurface, rt_Color->pSurface);
 			phase_hdr10_bloom(); // samples from rt_Generic_0, writes to rt_Color
 		}
@@ -1044,7 +968,6 @@ void CRenderTarget::phase_combine()
 			PIX_EVENT(phase_hdr10_lens_flare);
 			HW.get_context(CHW::IMM_CTX_ID)->CopyResource(rt_Generic_0->pSurface, rt_Color->pSurface);
 			phase_hdr10_lens_flare(); // samples from rt_Generic_0, writes to rt_Color
->>>>>>> origin/dev-preformat
 		}
 	}
 

@@ -1,10 +1,6 @@
 #include "stdafx.h"
 
-<<<<<<< HEAD
-void CRenderTarget::phase_smap_direct(light* L, u32 sub_phase, bool clear)
-=======
 void CRenderTarget::phase_smap_direct(CBackend& cmd_list, light* L, u32 sub_phase)
->>>>>>> origin/dev-preformat
 {
 	ref_rt shadow_rt = RImplementation.o.ssfx_core && sub_phase < light::DirectionalDataCount
 		? rt_sun_smap_depth[sub_phase] : rt_smap_depth;
@@ -40,12 +36,7 @@ void CRenderTarget::phase_smap_direct(CBackend& cmd_list, light* L, u32 sub_phas
 	//	CHK_DX							(HW.pDevice->Clear( 0L, NULL, D3DCLEAR_ZBUFFER,	0xFFFFFFFF, 1.0f, 0L));
 	//}
 
-<<<<<<< HEAD
-	if (clear)
-		HW.pContext->ClearDepthStencilView(shadow_rt->pZRT, D3D_CLEAR_DEPTH, 1.0f, 0L);
-=======
 	cmd_list.ClearZB(shadow_rt->get_ZB(cmd_list.context_id), 1.0f);
->>>>>>> origin/dev-preformat
 
 	//	Prepare viewport for shadow map rendering
 	if (sub_phase == SE_SUN_RAIN_SMAP)

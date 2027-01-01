@@ -439,21 +439,8 @@ IC void CBackend::Render(D3DPRIMITIVETYPE T, u32 baseV, u32 startV, u32 countV, 
 #ifdef USE_DX11
 IC void CBackend::RenderInstanced(D3DPRIMITIVETYPE T, u32 baseV, u32 startV, u32 countV, u32 startI, u32 PC, u32 instances)
 {
-	PROF_EVENT("RCache.Render_instanced");
-	D3D_PRIMITIVE_TOPOLOGY Topology = TranslateTopology(T);
-	u32 iIndexCount = GetIndexCount(T, PC);
-
-	stat.calls++;
-	stat.verts += countV * instances;
-	stat.polys += PC * instances;
-
-	ApplyPrimitieTopology(Topology);
-	SRVSManager.Apply();
-	ApplyRTandZB();
-	ApplyVertexLayout();
-	StateManager.Apply();
-	constants.flush();
-	HW.pContext->DrawIndexedInstanced(iIndexCount, instances, startI, baseV, 0);
+	// tree instancing (FTreeVisual::render_instances): upstream's instanced draw, per context
+	RenderInstancedIndexed(T, baseV, startV, countV, startI, PC, instances, 0);
 }
 #endif
 
@@ -716,7 +703,6 @@ IC void CBackend::set_Constants(R_constant_table* C)
 
 	//	Setup constant tables
 	{
-<<<<<<< HEAD
 		// The buffers this table binds, per stage and slot, as plain pointers. Only the slots that change are assigned
 		// (each assignment is a reference count update) and bound: the same D3D calls as comparing every slot of two
 		// copies of the arrays, which took ~2 us per shader change. The bound buffers are also listed for flush_cache
@@ -729,40 +715,6 @@ IC void CBackend::set_Constants(R_constant_table* C)
 		ref_cbuffer* current[stages] = { m_aPixelConstants, m_aVertexConstants, m_aGeometryConstants };
 #endif
 		dx10ConstantBuffer* next[stages][MaxCBuffers] = {};
-		R_constant_table::cb_table::iterator it = C->m_CBTable.begin();
-		R_constant_table::cb_table::iterator end = C->m_CBTable.end();
-=======
-		ref_cbuffer aPixelConstants[MaxCBuffers];
-		ref_cbuffer aVertexConstants[MaxCBuffers];
-		ref_cbuffer aGeometryConstants[MaxCBuffers];
-#ifdef USE_DX11
-		ref_cbuffer aHullConstants[MaxCBuffers];
-		ref_cbuffer aDomainConstants[MaxCBuffers];
-		ref_cbuffer aComputeConstants[MaxCBuffers];
-#endif
-
-		for (int i = 0; i < MaxCBuffers; ++i)
-		{
-			aPixelConstants[i] = m_aPixelConstants[i];
-			aVertexConstants[i] = m_aVertexConstants[i];
-			aGeometryConstants[i] = m_aGeometryConstants[i];
-
-#ifdef USE_DX11
-			aHullConstants[i] = m_aHullConstants[i];
-			aDomainConstants[i] = m_aDomainConstants[i];
-			aComputeConstants[i] = m_aComputeConstants[i];
-#endif
-
-			m_aPixelConstants[i] = 0;
-			m_aVertexConstants[i] = 0;
-			m_aGeometryConstants[i] = 0;
-
-#ifdef USE_DX11
-			m_aHullConstants[i] = 0;
-			m_aDomainConstants[i] = 0;
-			m_aComputeConstants[i] = 0;
-#endif
-		}
 #ifdef USE_DX11
 		R_constant_table::cb_table& cbTable = C->m_CBTable[context_id];
 #else
@@ -770,7 +722,6 @@ IC void CBackend::set_Constants(R_constant_table* C)
 #endif
 		R_constant_table::cb_table::iterator it = cbTable.begin();
 		R_constant_table::cb_table::iterator end = cbTable.end();
->>>>>>> origin/dev-preformat
 		for (; it != end; ++it)
 		{
 			const u32 uiBufferIndex = it->first;
@@ -809,7 +760,6 @@ IC void CBackend::set_Constants(R_constant_table* C)
 				hi = i;
 				cur[i] = buffer;
 			}
-<<<<<<< HEAD
 			if (lo < 0)
 				continue;
 			for (int i = lo; i <= hi; ++i)
@@ -818,91 +768,13 @@ IC void CBackend::set_Constants(R_constant_table* C)
 			PROF_EVENT("set_Constants: bind");
 			switch (stage)
 			{
-			case 0: HW.pContext->PSSetConstantBuffers(lo, count, &tempBuffer[lo]); break;
-			case 1: HW.pContext->VSSetConstantBuffers(lo, count, &tempBuffer[lo]); break;
-			case 2: HW.pContext->GSSetConstantBuffers(lo, count, &tempBuffer[lo]); break;
+			case 0: HW.get_context(context_id)->PSSetConstantBuffers(lo, count, &tempBuffer[lo]); break;
+			case 1: HW.get_context(context_id)->VSSetConstantBuffers(lo, count, &tempBuffer[lo]); break;
+			case 2: HW.get_context(context_id)->GSSetConstantBuffers(lo, count, &tempBuffer[lo]); break;
 #ifdef USE_DX11
-			case 3: HW.pContext->HSSetConstantBuffers(lo, count, &tempBuffer[lo]); break;
-			case 4: HW.pContext->DSSetConstantBuffers(lo, count, &tempBuffer[lo]); break;
-			case 5: HW.pContext->CSSetConstantBuffers(lo, count, &tempBuffer[lo]); break;
-=======
-
-			HW.get_context(context_id)->PSSetConstantBuffers(uiMin, uiMax - uiMin, &tempBuffer[uiMin]);
-		}
-
-
-		if (CBuffersNeedUpdate(m_aVertexConstants, aVertexConstants, uiMin, uiMax))
-		{
-			++uiMax;
-
-			for (u32 i = uiMin; i < uiMax; ++i)
-			{
-				if (m_aVertexConstants[i])
-					tempBuffer[i] = m_aVertexConstants[i]->GetBuffer();
-				else
-					tempBuffer[i] = 0;
-			}
-			HW.get_context(context_id)->VSSetConstantBuffers(uiMin, uiMax - uiMin, &tempBuffer[uiMin]);
-		}
-
-
-		if (CBuffersNeedUpdate(m_aGeometryConstants, aGeometryConstants, uiMin, uiMax))
-		{
-			++uiMax;
-
-			for (u32 i = uiMin; i < uiMax; ++i)
-			{
-				if (m_aGeometryConstants[i])
-					tempBuffer[i] = m_aGeometryConstants[i]->GetBuffer();
-				else
-					tempBuffer[i] = 0;
-			}
-			HW.get_context(context_id)->GSSetConstantBuffers(uiMin, uiMax - uiMin, &tempBuffer[uiMin]);
-		}
-
-#ifdef USE_DX11
-		if (CBuffersNeedUpdate(m_aHullConstants, aHullConstants, uiMin, uiMax))
-		{
-			++uiMax;
-
-			for (u32 i=uiMin; i<uiMax; ++i)
-			{
-				if (m_aHullConstants[i])
-					tempBuffer[i] = m_aHullConstants[i]->GetBuffer();
-				else
-					tempBuffer[i] = 0;
-			}
-			HW.get_context(context_id)->HSSetConstantBuffers(uiMin, uiMax-uiMin, &tempBuffer[uiMin]);
-		}
-
-		if (CBuffersNeedUpdate(m_aDomainConstants, aDomainConstants, uiMin, uiMax))
-		{
-			++uiMax;
-
-			for (u32 i=uiMin; i<uiMax; ++i)
-			{
-				if (m_aDomainConstants[i])
-					tempBuffer[i] = m_aDomainConstants[i]->GetBuffer();
-				else
-					tempBuffer[i] = 0;
-			}
-			HW.get_context(context_id)->DSSetConstantBuffers(uiMin, uiMax-uiMin, &tempBuffer[uiMin]);
-		}
-
-		if (CBuffersNeedUpdate(m_aComputeConstants, aComputeConstants, uiMin, uiMax))
-		{
-			++uiMax;
-
-			for (u32 i=uiMin; i<uiMax; ++i)
-			{
-				if (m_aComputeConstants[i])
-					tempBuffer[i] = m_aComputeConstants[i]->GetBuffer();
-				else
-					tempBuffer[i] = 0;
-			}
-			HW.get_context(context_id)->CSSetConstantBuffers(uiMin, uiMax-uiMin, &tempBuffer[uiMin]);
-		}
->>>>>>> origin/dev-preformat
+			case 3: HW.get_context(context_id)->HSSetConstantBuffers(lo, count, &tempBuffer[lo]); break;
+			case 4: HW.get_context(context_id)->DSSetConstantBuffers(lo, count, &tempBuffer[lo]); break;
+			case 5: HW.get_context(context_id)->CSSetConstantBuffers(lo, count, &tempBuffer[lo]); break;
 #endif
 			}
 		}
@@ -951,43 +823,15 @@ IC void CBackend::set_Constants(R_constant_table* C)
 	}
 #endif
 	// process constant-loaders
-	PROF_EVENT("set_Constants: handlers");
-	if (!C->handlers_built)
+	R_constant_table::c_table::iterator it = C->table.begin();
+	R_constant_table::c_table::iterator end = C->table.end();
+	for (; it != end; it++)
 	{
-<<<<<<< HEAD
-		C->handlers_all.clear();
-		C->handlers_always.clear();
-		for (ref_constant& rc : C->table)
-		{
-			R_constant* Cs = &*rc;
-			if (!Cs || !Cs->handler)
-				continue;
-			C->handlers_all.push_back(Cs);
-			if (!Cs->handler->per_frame)
-				C->handlers_always.push_back(Cs);
-		}
-		C->handlers_built = true;
-=======
 		R_constant* Cs = &**it;
 		VERIFY(Cs);
 		if (Cs && Cs->handler)
 			Cs->handler->setup(*this, Cs);
->>>>>>> origin/dev-preformat
 	}
-	// Every buffer of the table written by per-frame handlers in this render already (shared with other tables of
-	// the same layout): only the registering handlers run
-	bool all = !ps_r4_constants_per_frame;
-	for (u32 i = 0; i < m_bound_cbuffers_count; ++i)
-	{
-		dx10ConstantBuffer* buffer = m_bound_cbuffers[i];
-		if (buffer->frame_written != constants_epoch)
-		{
-			buffer->frame_written = constants_epoch;
-			all = true;
-		}
-	}
-	for (R_constant* Cs : all ? C->handlers_all : C->handlers_always)
-		Cs->handler->setup(Cs);
 }
 
 ICF void CBackend::ApplyRTandZB()

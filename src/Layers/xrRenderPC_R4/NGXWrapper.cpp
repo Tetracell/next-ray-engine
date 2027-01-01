@@ -245,12 +245,8 @@ void SLWrapper::SL_DLSS_Evaluate()
     
     // Inform SL that DLSS should be injected at this point for the specific viewport
     const sl::BaseStructure* dlssinputs[] = { &m_viewport };
-<<<<<<< HEAD
     m_bDlssViewportUsed = true;
-    if (SL_FAILED(result, slEvaluateFeature(sl::kFeatureDLSS, *Device.PCL_currentFrame, dlssinputs, _countof(dlssinputs), HW.pContext)))
-=======
     if (SL_FAILED(result, slEvaluateFeature(sl::kFeatureDLSS, *Device.PCL_currentFrame, dlssinputs, _countof(dlssinputs), HW.get_context(CHW::IMM_CTX_ID))))
->>>>>>> origin/dev-preformat
     {
         Msg("! NV Streamline : Failed the DLSS evaluation [ %s ]", sl::getResultAsStr(result));
         return;

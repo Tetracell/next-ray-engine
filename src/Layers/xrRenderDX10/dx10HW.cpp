@@ -857,8 +857,6 @@ void CHW::DestroyDevice()
 #else
     _SHOW_REF("refCount:m_pSwapChain", m_pSwapChain);
     _RELEASE(m_pSwapChain);
-<<<<<<< HEAD
-=======
 
 #ifdef USE_DX11
 	for (u32 id = 0; id < D3DContextCount; ++id)
@@ -867,7 +865,6 @@ void CHW::DestroyDevice()
 		_RELEASE(d3d_contexts_pool[id]);
 	}
 	pContext = nullptr;
->>>>>>> origin/dev-preformat
 #endif
 
 #ifndef USE_DX11
@@ -888,7 +885,6 @@ void CHW::DestroyDevice()
 //////////////////////////////////////////////////////////////////////
 void CHW::Reset(HWND hwnd)
 {
-    SSManager.ResetDeviceState();
 #if defined(USE_DX11)
     DXGI_SWAP_CHAIN_DESC1&           cd    = m_ChainDesc;
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC& cd_fs = m_ChainDescFullscreen;

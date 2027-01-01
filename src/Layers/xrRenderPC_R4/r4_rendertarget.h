@@ -21,16 +21,13 @@ private:
 	u32 dwWidth[RenderContext::ContextCount];
 	u32 dwHeight[RenderContext::ContextCount];
 	u32 dwAccumulatorClearMark;
-<<<<<<< HEAD
 
 	// Post-process ping-pong (r4_post_pingpong): passes that draw the scene image into rt_Color and copied it back into
 	// rt_Generic_0 exchange the two targets' resources instead; post_chain_end copies once so both hold the result
 	bool m_post_chain = false;
 	u32 m_post_swaps = 0;
-=======
 	struct SpotShader;
 	void set_context_size(CBackend& cmd_list, u32 width, u32 height);
->>>>>>> origin/dev-preformat
 public:
 	enum eStencilOptimizeMode
 	{
@@ -516,28 +513,18 @@ public:
 	void phase_bus(u32 stage);
 	void phase_downsamp();
 	void phase_wallmarks();
-<<<<<<< HEAD
-	void phase_smap_direct(light* L, u32 sub_phase, bool clear = true); // clear: false keeps the map as it is
-	void phase_smap_direct_tsh(light* L, u32 sub_phase);
-	void phase_smap_spot_clear();
-	void phase_smap_spot(light* L);
-	void phase_smap_spot_tsh(light* L);
-	// Lamp shadow maps kept between frames (light_smap_keep): draw into the lamp's own depth texture
-	void phase_smap_keep(ID3DDepthStencilView* zb, u32 size, bool clear = true);
-	// ... and sample it in place of the atlas while the lamp is accumulated (bind before, unbind after)
-	void smap_keep_bind(light* L);
-	void smap_keep_unbind(light* L);
-	void phase_accumulator();
-	void phase_vol_accumulator();
-=======
 	void phase_smap_direct(CBackend& cmd_list, light* L, u32 sub_phase);
 	void phase_smap_direct_tsh(CBackend& cmd_list, light* L, u32 sub_phase);
 	void phase_smap_spot_clear(CBackend& cmd_list);
 	void phase_smap_spot(CBackend& cmd_list, light* L);
 	void phase_smap_spot_tsh(CBackend& cmd_list, light* L);
+	// Lamp shadow maps kept between frames (light_smap_keep): draw into the lamp's own depth texture
+	void phase_smap_keep(ID3DDepthStencilView* zb, u32 size, bool clear = true);
+	// ... and sample it in place of the atlas while the lamp is accumulated (bind before, unbind after)
+	void smap_keep_bind(light* L);
+	void smap_keep_unbind(light* L);
 	void phase_accumulator(CBackend& cmd_list);
 	void phase_vol_accumulator(CBackend& cmd_list);
->>>>>>> origin/dev-preformat
 	void shadow_direct(light* L, u32 dls_phase);
 
 	// SSS Stuff

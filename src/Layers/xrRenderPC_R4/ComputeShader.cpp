@@ -88,15 +88,7 @@ void ComputeShader::Dispatch(CBackend& cmd_list, u32 dimx, u32 dimy, u32 dimz)
 		HW.get_context(context_id)->CSSetShaderResources(0, m_Textures.size(), &m_Textures[0]);
 
 	if (!m_Samplers.empty())
-<<<<<<< HEAD
-	{
-		const u32 sampler_count = u32(m_Samplers.size());
-		HW.pContext->CSSetSamplers(0, sampler_count, m_Samplers.data());
-		SSManager.InvalidateCSSamplers(sampler_count);
-	}
-=======
 		HW.get_context(context_id)->CSSetSamplers(0, m_Samplers.size(), &m_Samplers[0]);
->>>>>>> origin/dev-preformat
 
 	if (!m_Outputs.empty())
 	{

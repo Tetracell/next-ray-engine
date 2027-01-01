@@ -147,7 +147,6 @@ void CResourceManager::_ParseList(sh_list& dest, LPCSTR names)
 
 ref_selement CResourceManager::_CreateElement(ShaderElement& S)
 {
-	PROF_EVENT("_CreateElement");
 	if (S.passes.empty()) return 0;
 
 	xrCriticalSectionGuard guard(creationGuard);
@@ -175,7 +174,6 @@ void CResourceManager::_DeleteElement(const ShaderElement* S)
 ref_shader CResourceManager::_cpp_Create(IBlender* B, LPCSTR s_shader, LPCSTR s_textures, LPCSTR s_constants,
                                          LPCSTR s_matrices)
 {
-	PROF_EVENT("_cpp_Create");
 	xrCriticalSectionGuard guard(compileGuard);
 
 	CBlender_Compile C;
@@ -436,8 +434,7 @@ void CResourceManager::DeferredUpload()
 	xr_parallel_foreach(textures.begin(), textures.end(), [this_thread_id](const ref_texture& texture)
 	{
 		if (this_thread_id != GetCurrentThreadId()) { PROF_THREAD("X-Ray PPL Thread") }
-		if (!texture->m_on_demand)
-			texture->Load();
+		texture->Load();
 	});
 
 #ifdef USE_DX11
@@ -700,8 +697,7 @@ void CResourceManager::EvictStalledTextures() {
   u32 scanned = 0;
   for (; I != m_textures.end() && scanned < batch_size; ++I, ++scanned) {
     CTexture *tex = I->second;
-    // Streamed textures (r4_tex_stream) have their own eviction: back to the small version
-    if (tex->flags.bUser || tex->bNoEvict || tex->m_stream) {
+    if (tex->flags.bUser || tex->bNoEvict) {
 #ifdef DEBUG
       skip_user++;
 #endif // DEBUG

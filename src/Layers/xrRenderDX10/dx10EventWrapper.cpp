@@ -72,23 +72,20 @@ namespace
     }
 }
 
-<<<<<<< HEAD
-
-dxPixEventWrapper::dxPixEventWrapper(LPCWSTR wszName, u32 color) : annotation(nullptr), perf_event(false),
-    gpu_scope(ps_r__gpu_timeline ? gpu_timeline::scope_begin(wszName) : gpu_timeline::no_scope)
-{
-#ifdef USE_DX11
-    gpu_profiler::event_begin(wszName); // GPU time per scope for the performance overlay
-#endif
-    ID3DUserDefinedAnnotation* const listener = HW.pAnnotation;
-=======
 dxPixEventWrapper::dxPixEventWrapper(CBackend& cmd_list, LPCWSTR wszName, u32 color)
-    : annotation(nullptr), perf_event(false),
+    : annotation(nullptr), perf_event(false), gpu_prof(false),
       gpu_scope(ps_r__gpu_timeline && cmd_list.context_id == CHW::IMM_CTX_ID
           ? gpu_timeline::scope_begin(wszName) : gpu_timeline::no_scope)
 {
+#ifdef USE_DX11
+    // GPU time per scope for the performance overlay: its timestamp queries live on the immediate context
+    if (cmd_list.context_id == CHW::IMM_CTX_ID)
+    {
+        gpu_profiler::event_begin(wszName);
+        gpu_prof = true;
+    }
+#endif
     ID3DUserDefinedAnnotation* const listener = cmd_list.pAnnotation;
->>>>>>> origin/dev-preformat
     if (!listener)
         return;
 
@@ -109,7 +106,8 @@ dxPixEventWrapper::dxPixEventWrapper(CBackend& cmd_list, LPCWSTR wszName, u32 co
 dxPixEventWrapper::~dxPixEventWrapper()
 {
 #ifdef USE_DX11
-    gpu_profiler::event_end();
+    if (gpu_prof)
+        gpu_profiler::event_end();
 #endif
     if (perf_event)
         dx10_perf().end();

@@ -24,6 +24,7 @@ class dxPixEventWrapper
 {
     ID3DUserDefinedAnnotation* annotation;
     bool perf_event;
+    bool gpu_prof;
     u32 gpu_scope;
 
 public:

@@ -588,24 +588,12 @@ void CRenderTarget::accum_direct_cascade(CBackend& cmd_list, u32 sub_phase, Fmat
 		cmd_list.set_Geometry(g_combine_cuboid);
 
 		// setup
-<<<<<<< HEAD
-		RCache.set_Element(s_accum_direct->E[uiElementIndex]);
-		RCache.set_c("m_texgen", m_Texgen);
-		RCache.set_c("Ldynamic_dir", L_dir.x, L_dir.y, L_dir.z, 0);
-		RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
-		RCache.set_c("m_shadow", m_shadow);
-		// The part of the shadow map the cascade uses (r4_sun_smap_scale): the neXt-Ray patch mod's accum_sun_far fades
-		// the far cascade's edges and treats the rest as outside with it; shaders without the constant ignore it
-		RCache.set_c("nextray_smap_scale", m_sun_smap_scale, 1.f / m_sun_smap_scale, 0.f, 0.f);
-		RCache.set_c("m_sunmask", m_clouds_shadow);
-=======
 		cmd_list.set_Element(s_accum_direct->E[uiElementIndex]);
 		cmd_list.set_c("m_texgen", m_Texgen);
 		cmd_list.set_c("Ldynamic_dir", L_dir.x, L_dir.y, L_dir.z, 0);
 		cmd_list.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
 		cmd_list.set_c("m_shadow", m_shadow);
 		cmd_list.set_c("m_sunmask", m_clouds_shadow);
->>>>>>> origin/dev-preformat
 
         if (RImplementation.o.ssfx_core)
             cmd_list.set_c("m_SMAP_res", rt_sun_smap_depth[sub_phase]->dwWidth, 0, 0, 0);

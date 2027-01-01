@@ -897,14 +897,6 @@ void CResourceManager::DeleteGeom(const SGeometry* Geom)
 
 //--------------------------------------------------------------------------------------------------------------
 xr_task_group textures_load_tasks;
-<<<<<<< HEAD
-#ifdef USE_DX11
-namespace tex_streaming { bool eligible(LPCSTR name); } // dx10SH_Texture.cpp
-#endif
-// Textures created on this thread while set are left unloaded until used (CTexture::m_on_demand)
-thread_local bool g_texture_create_on_demand = false;
-CTexture* CResourceManager::_CreateTexture(LPCSTR _Name)
-=======
 
 #ifdef USE_DX11
 ref_texture CResourceManager::AcquireTextureForSurface(LPCSTR name)
@@ -933,7 +925,6 @@ ref_texture CResourceManager::_CreateTexture(LPCSTR Name)
 }
 
 CTexture* CResourceManager::_RegisterTexture(LPCSTR _Name)
->>>>>>> origin/dev-preformat
 {
 	PROF_EVENT("_CreateTexture", PROF_CAT(Streaming));
 	// DBG_VerifyTextures	();
@@ -963,17 +954,9 @@ CTexture* CResourceManager::_RegisterTexture(LPCSTR _Name)
 		T->dwFlags |= xr_resource_flagged::RF_REGISTERED;
 		m_textures.insert(mk_pair(T->set_name(Name), T));
 		T->Preload();
-<<<<<<< HEAD
-		T->m_on_demand = g_texture_create_on_demand;
-#ifdef USE_DX11
-		T->m_stream_eligible = !T->m_on_demand && tex_streaming::eligible(Name);
-#endif
-		if (Device.b_is_Ready && !T->m_on_demand)
-=======
 		// The caller's reference, taken before the load task can let go of its own
 		T->ref_count.fetch_add(1, std::memory_order_relaxed);
 		if (Device.b_is_Ready)
->>>>>>> origin/dev-preformat
 		{
 			// Pin keeps T alive while the task runs
 			T->ref_count.fetch_add(1, std::memory_order_relaxed);

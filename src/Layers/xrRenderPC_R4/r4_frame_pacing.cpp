@@ -724,7 +724,7 @@ namespace frame_pacing
 		static const char* settings[] = { "vid_mode", "ssfx_upscaler", "ssfx_upscaler_resolution",
 			"r__framelimit", "rs_v_sync", "texture_lod", "r4_sun_smap_scale", "r2_ls_squality", "ssfx_ao", "ssfx_ssr",
 			"ssfx_sss_quality", "ssfx_shadow_cascades", "r__detail_density", "r__detail_radius", "r__geometry_lod",
-			"r4_tree_instancing", "r4_tex_stream" };
+			"r4_tree_instancing", "r2_mt_render" };
 		s_rec_settings.clear();
 		for (const char* cmd : settings)
 			if (LPCSTR v = Console->GetString(cmd))

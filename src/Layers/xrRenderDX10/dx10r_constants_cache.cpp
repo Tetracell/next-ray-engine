@@ -104,33 +104,8 @@ void R_constants::log_refused(R_constant* C, R_constant_load& L, u32 DataSize, B
 
 void R_constants::flush_cache()
 {
-<<<<<<< HEAD
 	PROF_EVENT("R_constants::flush_cache");
 	// Only the buffers bound now (listed by set_Constants), instead of every slot of every stage
-	for (u32 i = 0; i < RCache.m_bound_cbuffers_count; ++i)
-		RCache.m_bound_cbuffers[i]->Flush();
-=======
-	for (int i = 0; i < CBackend::MaxCBuffers; ++i)
-	{
-		if (cmd_list.m_aVertexConstants[i])
-			cmd_list.m_aVertexConstants[i]->Flush(cmd_list.context_id);
-
-		if (cmd_list.m_aPixelConstants[i])
-			cmd_list.m_aPixelConstants[i]->Flush(cmd_list.context_id);
-
-		if (cmd_list.m_aGeometryConstants[i])
-			cmd_list.m_aGeometryConstants[i]->Flush(cmd_list.context_id);
-
-#ifdef USE_DX11
-		if (cmd_list.m_aHullConstants[i])
-			cmd_list.m_aHullConstants[i]->Flush(cmd_list.context_id);
-
-		if (cmd_list.m_aDomainConstants[i])
-			cmd_list.m_aDomainConstants[i]->Flush(cmd_list.context_id);
-
-		if (cmd_list.m_aComputeConstants[i])
-			cmd_list.m_aComputeConstants[i]->Flush(cmd_list.context_id);
-#endif
-	}
->>>>>>> origin/dev-preformat
+	for (u32 i = 0; i < cmd_list.m_bound_cbuffers_count; ++i)
+		cmd_list.m_bound_cbuffers[i]->Flush(cmd_list.context_id);
 }

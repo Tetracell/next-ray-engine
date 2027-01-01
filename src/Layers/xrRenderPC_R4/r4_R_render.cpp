@@ -1,6 +1,5 @@
 #include "stdafx.h"
 #include "r4_hiz.h"
-#include "r4_tex_stream.h"
 #include "../../xrEngine/igame_persistent.h"
 #include "../xrRender/FBasicVisual.h"
 #include "../../xrEngine/customhud.h"
@@ -246,23 +245,7 @@ void CRender::Render()
 	PIX_EVENT_C(CRender_Render, dx10_marker_frame);
 	dx10_annotate_frame();
 
-<<<<<<< HEAD
-    Device.dwWidth = Device.Target_Width;
-    Device.dwHeight = Device.Target_Height;
-    if (RImplementation.o.ssfx_core)
-    	RCache.constants_epoch++; // per-frame constants (screen_res) again for the new size
-
-	rmNormal();
-
-	bool _menu_pp = g_pGamePersistent ? g_pGamePersistent->OnRenderPPUI_query() : false;
-	if (_menu_pp)
-	{
-		render_menu();
-		return;
-	};
-=======
 	rmNormal(RCache);
->>>>>>> origin/dev-preformat
 
 	IMainMenu* pMainMenu = g_pGamePersistent ? g_pGamePersistent->m_pMainMenu : 0;
 	bool bMenu = pMainMenu ? pMainMenu->CanSkipSceneRendering() : false;
@@ -291,17 +274,6 @@ void CRender::Render()
 		return;
 	}
 
-<<<<<<< HEAD
-    Device.dwWidth = Device.Real_Width;
-    Device.dwHeight = Device.Real_Height;
-    if (RImplementation.o.ssfx_core)
-    	RCache.constants_epoch++; // per-frame constants (screen_res) again for the new size
-
-	if ((Device.dwFrame % (u32)ps_r__tex_evict_interval) == 0)
-		dxRenderDeviceRender::Instance().Resources->EvictStalledTextures();
-
-=======
->>>>>>> origin/dev-preformat
 	//.	VERIFY					(g_pGameLevel && g_pGameLevel->pHUD);
 
 	// With early visibility the static queue has its own producer. The dynamic
@@ -320,38 +292,6 @@ void CRender::Render()
 	CBackend& cmd_list = RCache;
 	Target->phase_bus(ShaderBus::stage_frame);
 
-<<<<<<< HEAD
-	// Configure
-	RImplementation.o.distortion = FALSE; // disable distorion
-	Fcolor sun_color = ((light*)Lights.sun_adapted._get())->color;
-	BOOL bSUN = ps_r2_ls_flags.test(R2FLAG_SUN) && (u_diffuse2s(sun_color.r, sun_color.g, sun_color.b)>EPS) && !Core.ParamsData.test(ECoreParams::r4_dev);
-	if (o.sunstatic) bSUN = FALSE;
-	// Msg						("sstatic: %s, sun: %s",o.sunstatic?;"true":"false", bSUN?"true":"false");
-
-	// The culling view: the camera's, or the frozen one (r4_cull_freeze)
-	const bool freeze = ps_r4_cull_freeze && !Device.m_SecondViewport.IsSVPFrame() && RImplementation.pLastSector;
-	if (freeze && !s_freeze_have)
-	{
-		s_freeze_have = true;
-		s_freeze_full.set(Device.mFullTransform);
-		s_freeze_pos.set(Device.vCameraPosition);
-		s_freeze_sector = RImplementation.pLastSector;
-	}
-	if (!ps_r4_cull_freeze)
-		s_freeze_have = false;
-	hiz::set_frozen(s_freeze_have);
-	r_cull_view_pos = freeze ? &s_freeze_pos : nullptr;
-	Fmatrix cull_full = freeze ? s_freeze_full : Device.mFullTransform;
-	Fvector cull_pos = freeze ? s_freeze_pos : Device.vCameraPosition;
-	CSector* cull_sector = freeze ? s_freeze_sector : RImplementation.pLastSector;
-
-	// HOM
-	ViewBase.CreateFromMatrix(cull_full, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
-	if (!freeze)
-		HOM.MT_RENDER();
-
-=======
->>>>>>> origin/dev-preformat
 	Target->phase_scene_prepare();
 
 
@@ -369,29 +309,10 @@ void CRender::Render()
 		RCache.ClearZB(HW.pBaseZB, 1.0f);
 	}*/
 
-<<<<<<< HEAD
-    // Occlusion culling: the 3D scope's view isn't tested against the main view's depth
-    const bool hiz_frame = !Device.m_SecondViewport.IsSVPFrame() && !RImplementation.o.dx10_msaa;
-    hiz::frame_begin(hiz_frame);
-    if (hiz_frame)
-        tex_stream::frame_begin();
-    {
-        mt_frame_span span(mt_t_extract, Device.frame_record.extract);
-        GMBase.traverse(cull_sector, ViewBase, cull_pos, cull_full);
-        GMBase.r_dsgraph_capture_static();
-        GMBase.r_dsgraph_capture_dynamic();
-    }
-
-    if (RImplementation.o.ssfx_motionvectors)
-    {
-        PIX_EVENT(SSFX_MOTION_VECTORS);
-        Target->u_setrt(Device.dwWidth, Device.dwHeight, 0, 0, Target->rt_ssfx_motion_vectors->pRT, 0);
-=======
     if (RImplementation.o.ssfx_motionvectors)
     {
         PIX_EVENT(DEFER_SKY_MVECTORS);
         Target->u_setrt(RCache, Device.dwWidth, Device.dwHeight, 0, 0, Target->rt_ssfx_motion_vectors->pRT, 0);
->>>>>>> origin/dev-preformat
 
         FLOAT ColorRGBA[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
         RCache.ClearRT(Target->rt_ssfx_motion_vectors->pRT, ColorRGBA);
@@ -416,19 +337,12 @@ void CRender::Render()
 		PIX_EVENT_C(DEFER_PART0_SPLIT, dx10_marker_gbuffer);
 		// level, SPLIT
 		Target->phase_scene_begin();
-<<<<<<< HEAD
-		{ PIX_EVENT(STATIC_GEOMETRY); GMBase.r_dsgraph_render_static(0); }
-		if (GMBase.bus_mask_runs())
-			GMBase.r_dsgraph_bus_keep_xforms();
-		{ PIX_EVENT(DYNAMIC_OBJECTS); GMBase.r_dsgraph_render_dynamic(0, !GMBase.bus_mask_runs()); }
-=======
 		details.start(*this);
 		MainScenePass scene(*this);
 		const bool split = scene.start(early.active && early.sorted);
 		if (early.active)
 			wait_main_calculation();
 		scene.render(split);
->>>>>>> origin/dev-preformat
 
         if (RImplementation.o.ssfx_ice && !GMBase.RGraph.mapWater.empty())
         {
@@ -445,9 +359,6 @@ void CRender::Render()
 			early.active = false;
 		}
 		Target->disable_aniso();
-		// Scene depth without HUD, for the occlusion culling of a later frame
-		if (hiz_frame)
-			hiz::capture(HW.pBaseZB, Device.mFullTransform, Device.dwWidth, Device.dwHeight);
 	}
 
 	//  Redotix99: for 3D Shader Based Scopes 	
@@ -481,23 +392,11 @@ void CRender::Render()
 		// level
 		details.submit(*this, cmd_list);
 		Target->phase_scene_begin();
-<<<<<<< HEAD
-		if (Details) { PIX_EVENT(GRASS); Details->Render(); }
-		// SSS 24: the positions before the HUD, for its passes that leave the weapon out
-		if (RImplementation.o.ssfx_core) HW.pContext->CopyResource(RImplementation.Target->rt_Accumulator->pSurface, RImplementation.Target->rt_Position->pSurface);
-		{
-			mt_frame_span span(mt_t_extract, Device.frame_record.extract);
-			GMBase.r_dsgraph_capture_hud();
-		}
-		{ PIX_EVENT(HUD_WEAPON); GMBase.r_dsgraph_render_hud(); }
-		{ PIX_EVENT(LODS); GMBase.r_dsgraph_render_lods(true,true); }
-=======
 		if (details.immediate_pending)
 			details.draw_immediate(*this, cmd_list);
 		if (o.ssfx_core) HW.get_context(CHW::IMM_CTX_ID)->CopyResource(Target->rt_Accumulator->pSurface, Target->rt_Position->pSurface);
 		GMBase.r_dsgraph_render_hud();
 		GMBase.r_dsgraph_render_lods(true, true);
->>>>>>> origin/dev-preformat
 		Target->phase_scene_end();
 		if (GMBase.bus_mask_runs()) GMBase.r_dsgraph_render_bus_mask();
 	}
