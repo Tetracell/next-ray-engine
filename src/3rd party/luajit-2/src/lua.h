@@ -246,6 +246,10 @@ LUA_API int  (lua_status) (lua_State *L);
 #define LUA_GCXRFINALIZE	106
 
 LUA_API int (lua_gc) (lua_State *L, int what, int data);
+/* neXt-Ray: the scripts that call collectgarbage() with anything but "count" (a "step" every frame restarts the
+   collector whatever its pause): entry i's source, and its option, line and calls since the last read of that entry
+   (reset by the read). NULL past the last entry */
+LUA_API const char *(lua_xr_gccaller) (int i, int *opt, int *line, unsigned *calls);
 /* neXt-Ray: where L runs (the compiled trace's function or the interpreter's frames), for crash and hang reports */
 LUA_API int (lua_xr_where) (lua_State *L, char *buf, int size);
 /* neXt-Ray: L's frames for a sampling profiler on another thread while L's thread is suspended: no allocation, no

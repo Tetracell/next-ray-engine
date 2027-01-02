@@ -5,6 +5,7 @@
 #include "CHudInitializer.h"
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
+#include <atomic>
 #include "../../xrEngine/IRenderable.h"
 
 #ifndef _EDITOR
@@ -127,8 +128,140 @@ void CParticleEffect::UpdateParent(const Fmatrix& m, const Fvector& velocity, BO
 	}
 }
 
+#ifndef _EDITOR
+// stat_particles [seconds]: each particle effect's update cost while it runs (the particle worker, or the main thread
+// when it waits), its instances, particles and collision rays, the top ones to the log. Finds the effect behind a
+// slow "Particles Wait" / mt_rain_particles_ms without guessing.
+extern thread_local u32 g_pe_collision_rays;
+namespace particle_stats
+{
+	struct def_stats
+	{
+		u64 ticks = 0, updates = 0, particles = 0, rays = 0;
+		double dist_sum = 0.0;
+		float dist_min = flt_max;
+	};
+	static xrCriticalSection s_lock;
+	static xr_unordered_map<const CPEDef*, def_stats> s_defs;
+	static std::atomic<bool> s_active{ false };
+	static u32 s_frame_start = 0, s_end_time = 0;
+	static u64 s_ticks_total = 0;
+
+	void start(float seconds)
+	{
+		xrCriticalSectionGuard g(s_lock);
+		s_defs.clear();
+		s_ticks_total = 0;
+		s_frame_start = Device.dwFrame;
+		s_end_time = Device.dwTimeGlobal + iFloor(seconds * 1000.f);
+		s_active = true;
+		Msg("* [Particles] measuring for %.0f s...", seconds);
+	}
+
+	// With s_lock held
+	static void finish()
+	{
+		s_active = false;
+		const u32 frames = _max(1u, Device.dwFrame - s_frame_start);
+		const double ms_per_tick = 1000.0 / double(CPU::qpc_freq);
+		xr_vector<std::pair<const CPEDef*, def_stats*>> rows;
+		rows.reserve(s_defs.size());
+		u64 rays_total = 0, particles_total = 0, updates_total = 0;
+		for (auto& it : s_defs)
+		{
+			rows.emplace_back(it.first, &it.second);
+			rays_total += it.second.rays;
+			particles_total += it.second.particles;
+			updates_total += it.second.updates;
+		}
+		std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.second->ticks > b.second->ticks; });
+		Msg("* [Particles] per frame over %u frames: update %.2f ms, %.1f effects updated, %.0f particles, %.0f collision rays (%u kinds of effect)",
+			frames, double(s_ticks_total) * ms_per_tick / frames, double(updates_total) / frames,
+			double(particles_total) / frames, double(rays_total) / frames, u32(rows.size()));
+		Msg("*   %-52s %8s %7s %9s %8s %7s %7s", "effect", "ms", "count", "particles", "rays", "dist", "nearest");
+		const u32 n = _min(u32(rows.size()), 30u);
+		for (u32 i = 0; i < n; i++)
+		{
+			const def_stats& d = *rows[i].second;
+			const double upd = double(_max(d.updates, 1ull));
+			Msg("*   %-52s %8.3f %7.1f %9.0f %8.0f %7.1f %7.1f%s", rows[i].first->Name(), double(d.ticks) * ms_per_tick / frames,
+				double(d.updates) / frames, double(d.particles) / frames, double(d.rays) / frames, d.dist_sum / upd,
+				d.dist_min == flt_max ? -1.f : d.dist_min, rows[i].first->m_Flags.is(CPEDef::dfCollisionDyn) ? " (collides with objects)" :
+				rows[i].first->m_Flags.is(CPEDef::dfCollision) ? " (collides)" : "");
+		}
+		s_defs.clear();
+		xrLogger::FlushLog();
+	}
+
+	struct scope
+	{
+		CParticleEffect* pe;
+		u64 t0 = 0;
+		u32 rays0 = 0;
+		explicit scope(CParticleEffect* e) : pe(e)
+		{
+			if (!s_active.load(std::memory_order_relaxed))
+				return;
+			rays0 = g_pe_collision_rays;
+			t0 = CPU::QPC();
+		}
+		~scope()
+		{
+			if (!t0)
+				return;
+			const u64 dt = CPU::QPC() - t0;
+			const u32 rays = g_pe_collision_rays - rays0;
+			const CPEDef* def = pe->GetDefinition();
+			if (!def)
+				return;
+			PAPI::Particle* particles = nullptr;
+			u32 p_cnt = 0;
+			ParticleManager()->GetParticles(pe->GetHandleEffect(), particles, p_cnt);
+			const float dist = Device.vCameraPosition.distance_to(pe->vis.sphere.P);
+
+			xrCriticalSectionGuard g(s_lock);
+			if (!s_active)
+				return;
+			if (Device.dwTimeGlobal >= s_end_time)
+			{
+				finish();
+				return;
+			}
+			def_stats& d = s_defs[def];
+			d.ticks += dt;
+			d.updates++;
+			d.particles += p_cnt;
+			d.rays += rays;
+			d.dist_sum += dist;
+			if (dist < d.dist_min)
+				d.dist_min = dist;
+			s_ticks_total += dt;
+		}
+	};
+}
+#endif
+
+// r__particle_collision_dist: effects farther than this from the camera skip their collision rays (0 = always collide).
+// 01-01 swamp: Campfire Visual Rework's wind effects cast ~700 rays a frame from campfires ~565 m away on average
+extern float ps_r__particle_collision_dist;
+static bool collision_in_range(const CParticleEffect* pe)
+{
+#ifndef _EDITOR
+	if (ps_r__particle_collision_dist <= 0.f)
+		return true;
+	// The effect's bounds from the last update, grown by their radius
+	const float d = ps_r__particle_collision_dist + pe->vis.sphere.R;
+	return Device.vCameraPosition.distance_to_sqr(pe->vis.sphere.P) <= d * d;
+#else
+	return true;
+#endif
+}
+
 void CParticleEffect::OnFrame(u32 frame_dt)
 {
+#ifndef _EDITOR
+	particle_stats::scope stat_scope(this);
+#endif
 	if (0==m_RT_Flags.is(flRT_LiveUpdate))
 	{
 		if (m_Def && m_RT_Flags.is(flRT_Playing))
@@ -171,7 +304,7 @@ void CParticleEffect::OnFrame(u32 frame_dt)
 				// our actions
 				if (m_Def->m_Flags.is(CPEDef::dfFramed | CPEDef::dfAnimated))
 					m_Def->ExecuteAnimate(particles, p_cnt, fDT_STEP);
-				if (m_Def->m_Flags.is(CPEDef::dfCollision))
+				if (m_Def->m_Flags.is(CPEDef::dfCollision) && collision_in_range(this))
 					m_Def->ExecuteCollision(particles, p_cnt, fDT_STEP, this, m_CollisionCallback);
 				
 				//-move action
@@ -222,7 +355,7 @@ void CParticleEffect::OnFrame(u32 frame_dt)
 			if (!particles) return;
 			if (m_Def->m_Flags.is(CPEDef::dfFramed | CPEDef::dfAnimated))
 				m_Def->ExecuteAnimate(particles, p_cnt, Device.fTimeDelta);
-			if (m_Def->m_Flags.is(CPEDef::dfCollision))
+			if (m_Def->m_Flags.is(CPEDef::dfCollision) && collision_in_range(this))
 				m_Def->ExecuteCollision(particles, p_cnt, Device.fTimeDelta, this, m_CollisionCallback);
 			if (p_cnt)
 			{

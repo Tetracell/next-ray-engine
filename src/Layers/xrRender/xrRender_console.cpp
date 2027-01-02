@@ -464,6 +464,7 @@ Fvector4 ps_vignette_control = {.0f, .0f, .0f, .0f};
 
 float ps_particle_update_coeff = 1.f;
 int ps_r__particle_collision_mt = 1; // cast particle collision rays on the worker pool
+float ps_r__particle_collision_dist = 150.f; // no collision rays for effects farther than this (m), 0 = off
 
 /////////////////////////////////
 
@@ -797,6 +798,22 @@ public:
 	{
 		const float seconds = float(atof(args));
 		hiz::start_stats(seconds > 0.f ? _min(seconds, 60.f) : 5.f);
+	}
+};
+
+namespace particle_stats { void start(float seconds); }
+class CCC_ParticleStats : public IConsole_Command
+{
+public:
+	CCC_ParticleStats(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	virtual void Execute(LPCSTR args)
+	{
+		const float seconds = float(atof(args));
+		particle_stats::start(seconds > 0.f ? _min(seconds, 60.f) : 10.f);
+	}
+	virtual void Info(TInfo& I)
+	{
+		xr_strcpy(I, "each particle effect's update time, count, particles and collision rays per frame, the top 30 to the log [seconds, default 10]");
 	}
 };
 
@@ -2121,6 +2138,7 @@ void xrRender_initconsole()
 	CMD4(CCC_DbgShadowSkip, "r4_dbg_shadow_skip", &ps_r4_dbg_shadow_skip, 0, 7);
 	CMD4(CCC_DbgShadowSkip, "r4_dbg_main_skip", &ps_r4_dbg_main_skip, 0, 7);
 	CMD1(CCC_TreeBatchStats, "stat_tree_batches");
+	CMD1(CCC_ParticleStats, "stat_particles");
 	CMD1(CCC_HizStats, "stat_hiz");
 	CMD4(CCC_Integer, "r4_hiz_cull", &ps_r4_hiz_cull, 0, 1);
 	// SSS 24's position and heat upscale skipped on frames without night vision, heat vision or a 3DSS scope
@@ -2408,6 +2426,7 @@ void xrRender_initconsole()
 
 	CMD4(CCC_Float, "particle_update_mod", &ps_particle_update_coeff, 0.04f, 10.f);
 	CMD4(CCC_Integer, "r__particle_collision_mt", &ps_r__particle_collision_mt, 0, 1);
+	CMD4(CCC_Float, "r__particle_collision_dist", &ps_r__particle_collision_dist, 0.f, 10000.f);
 
     CMD4(CCC_Float, "r__rain_exp", &r_rain_exp, 0.1f, 5.f);
     CMD4(CCC_Float, "r__rain_k", &r_rain_k, 10.f, 300.f);
