@@ -228,6 +228,17 @@ CLocatorAPI::~CLocatorAPI()
 	_dump_open_files(1);
 }
 
+// Set while this thread allocates with the exclusive file lock held
+static thread_local bool file_add_allocates = false;
+
+void CLocatorAPI::unlock_failed_file_add()
+{
+	if (!file_add_allocates)
+		return;
+	file_add_allocates = false;
+	m_files_lock.ReleaseExclusive();
+}
+
 void CLocatorAPI::Register(LPCSTR name, u32 vfs, u32 crc, u32 ptr, u32 size_real, u32 size_compressed, u32 modif)
 {
 	//Msg("Register[%d] [%s]",vfs,name);
@@ -275,7 +286,7 @@ void CLocatorAPI::Register(LPCSTR name, u32 vfs, u32 crc, u32 ptr, u32 size_real
 	u32 vfs_id = vfs;
 	while (temp[0] && temp[1])
 	{
-		_splitpath(temp, path, folder, 0, 0);
+		_splitpath_s(temp, path, sizeof(path), folder, sizeof(folder), nullptr, 0, nullptr, 0);
 		xr_strcat(path, folder);
 		// m_files_lock held exclusive (or the start, one thread): no lookup that takes it
 		if (file_find_it_locked(path) == m_files.end())
@@ -294,6 +305,7 @@ void CLocatorAPI::Register(LPCSTR name, u32 vfs, u32 crc, u32 ptr, u32 size_real
 		if (xr_strlen(temp)) temp[xr_strlen(temp) - 1] = 0;
 		vfs_id = 0xffffffff;
 	}
+	file_add_allocates = false;
 }
 
 IReader* open_chunk(void* ptr, u32 ID)
@@ -1784,6 +1796,31 @@ IReader* CLocatorAPI::r_open(LPCSTR path, LPCSTR _fname)
 	return (r_open_impl<IReader>(path, _fname));
 }
 
+IReader* CLocatorAPI::r_open_optional(LPCSTR _fname)
+{
+	// Held while reading too, as in r_open_impl: desc is an entry of m_files
+	xrSRWLockGuard guard(m_files_lock, true);
+	string_path fname;
+	const file* desc = 0;
+	if (!check_for_file(0, _fname, fname, desc))
+		return (0);
+
+	IReader* R = 0;
+	if (0xffffffff != desc->vfs)
+		file_from_archive(R, fname, *desc);
+	else
+	{
+		u32 size;
+		if (void* buffer = FileDownloadOptional(fname, size))
+			R = xr_new<CTempReader>(buffer, size, 0);
+	}
+
+	if (R && m_Flags.test(flDumpFileActivity))
+		_register_open_file(R, fname);
+
+	return (R);
+}
+
 void CLocatorAPI::r_close(IReader*& fs)
 {
 	if (m_Flags.test(flDumpFileActivity))
@@ -1813,6 +1850,14 @@ IWriter* CLocatorAPI::w_open(LPCSTR path, LPCSTR _fname)
 	return W;
 }
 
+IWriter* CLocatorAPI::w_open_optional(LPCSTR _fname, bool keep_failed)
+{
+	string_path fname;
+	xr_strcpy(fname, _fname);
+	xr_strlwr(fname);
+	return xr_new<CFileWriter>(fname, false, true, keep_failed);
+}
+
 IWriter* CLocatorAPI::w_open_ex(LPCSTR path, LPCSTR _fname)
 {
 	string_path fname;
@@ -1826,26 +1871,42 @@ IWriter* CLocatorAPI::w_open_ex(LPCSTR path, LPCSTR _fname)
 	return W;
 }
 
-void CLocatorAPI::w_close(IWriter*& S)
+bool CLocatorAPI::w_close(IWriter*& S)
 {
 	if (S)
 	{
 		R_ASSERT(S->fName.size());
 		string_path fname;
 		xr_strcpy(fname, sizeof(fname), S->fName.c_str());
-		bool bReg = S->valid();
+		S->flush();
+		// Only a CFileWriter has a file name
+		const bool bReg = static_cast<CFileWriter*>(S)->close();
 		xr_delete(S);
 
-		if (bReg)
+		struct _stat st;
+		if (bReg && _stat(fname, &st) == 0)
 		{
-			struct _stat st;
-			if (_stat(fname, &st) == 0)
 			{
 				xrSRWLockGuard guard(m_files_lock);
 				Register(fname, 0xffffffff, 0, 0, st.st_size, st.st_size, (u32)st.st_mtime);
 			}
+			return true;
+		}
+
+		// A failed write can delete the file, a file inside an archive stays listed
+		if (!bReg && _stat(fname, &st) != 0 && errno == ENOENT)
+		{
+			xrSRWLockGuard guard(m_files_lock);
+			const files_it I = file_find_it_locked(fname);
+			if (I != m_files.end() && I->vfs == 0xffffffff)
+			{
+				char* str = LPSTR(I->name);
+				m_files.erase(I);
+				xr_free(str);
+			}
 		}
 	}
+	return false;
 }
 
 CLocatorAPI::files_it CLocatorAPI::file_find_it(LPCSTR fname)
@@ -1969,37 +2030,40 @@ void CLocatorAPI::file_copy(LPCSTR src, LPCSTR dest)
 	}
 }
 
-void CLocatorAPI::file_rename(LPCSTR src, LPCSTR dest, bool bOwerwrite)
+bool CLocatorAPI::file_rename(LPCSTR src, LPCSTR dest, bool bOwerwrite)
 {
 	check_pathes();
 	xrSRWLockGuard guard(m_files_lock);
 	files_it S = file_find_it_locked(src);
-	if (S != m_files.end())
+	if (S == m_files.end())
+		return false;
+
+	files_it D = file_find_it_locked(dest);
+	if (D != m_files.end() && !bOwerwrite)
+		return false;
+
+	// physically rename file
+	VerifyPath(dest);
+	if (!MoveFileEx(src, dest, MOVEFILE_COPY_ALLOWED | (bOwerwrite ? MOVEFILE_REPLACE_EXISTING : 0)))
+		return false;
+
+	if (D != m_files.end())
 	{
-		files_it D = file_find_it_locked(dest);
-		if (D != m_files.end())
-		{
-			if (!bOwerwrite) return;
-			unlink(D->name);
-			char* str = LPSTR(D->name);
-			xr_free(str);
-			m_files.erase(D);
-		}
-
-		file new_desc = *S;
-		// remove existing item
-		char* str = LPSTR(S->name);
+		char* str = LPSTR(D->name);
+		m_files.erase(D);
 		xr_free(str);
-		m_files.erase(S);
-		// insert updated item
-		new_desc.name = xr_strlwr(xr_strdup(dest));
-		m_files.insert(new_desc);
-		m_files_added++;
-
-		// physically rename file
-		VerifyPath(dest);
-		rename(src, dest);
 	}
+
+	file new_desc = *S;
+	// remove existing item
+	char* str = LPSTR(S->name);
+	m_files.erase(S);
+	xr_free(str);
+	// insert updated item
+	new_desc.name = xr_strlwr(xr_strdup(dest));
+	m_files.insert(new_desc);
+	m_files_added++;
+	return true;
 }
 
 int CLocatorAPI::file_length(LPCSTR src)

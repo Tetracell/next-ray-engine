@@ -562,15 +562,17 @@
     <ClInclude Include="FSR3Wrapper.h" />
     <ClInclude Include="light_gi.h" />
     <ClInclude Include="NGXWrapper.h" />
-    <ClInclude Include="r2_types.h" />
+    <ClInclude Include="..\xrRender\r2_types.h" />
     <ClInclude Include="r4.h" />
     <ClInclude Include="r4_perf_overlay.h" />
     <ClInclude Include="r4_gpu_memory.h" />
     <ClInclude Include="r4_gpu_profiler.h" />
     <ClInclude Include="r4_hiz.h" />
-    <ClInclude Include="r4_tex_stream.h" />
     <ClInclude Include="r4_sun_receivers.h" />
     <ClInclude Include="r4_frame_pacing.h" />
+    <ClInclude Include="r4_light_shadows.h" />
+    <ClInclude Include="r4_scene.h" />
+    <ClInclude Include="TextureBudget.h" />
     <ClInclude Include="r4_rendertarget.h" />
     <ClInclude Include="r4_rendertarget_wallmarks.h" />
     <ClInclude Include="R_Backend_LOD.h" />
@@ -633,7 +635,6 @@
     <ClCompile Include="..\xrRender\DetailManager.cpp" />
     <ClCompile Include="..\xrRender\DetailManager_CACHE.cpp" />
     <ClCompile Include="..\xrRender\DetailManager_Decompress.cpp" />
-    <ClCompile Include="..\xrRender\DetailManager_soft.cpp" />
     <ClCompile Include="..\xrRender\DetailManager_VS.cpp" />
     <ClCompile Include="..\xrRender\DetailModel.cpp" />
     <ClCompile Include="..\xrRender\du_box.cpp" />
@@ -801,7 +802,6 @@
     <ClCompile Include="r4_gpu_memory.cpp" />
     <ClCompile Include="r4_gpu_profiler.cpp" />
     <ClCompile Include="r4_hiz.cpp" />
-    <ClCompile Include="r4_tex_stream.cpp" />
     <ClCompile Include="r4_sun_receivers.cpp" />
     <ClCompile Include="r4_frame_pacing.cpp" />
     <ClCompile Include="r4_rendertarget_phase_PP.cpp" />
@@ -813,6 +813,7 @@
     <ClCompile Include="r4_rendertarget_phase_ssfx.cpp" />
     <ClCompile Include="r4_R_rain.cpp" />
     <ClCompile Include="r4_R_render.cpp" />
+    <ClCompile Include="TextureBudget.cpp" />
     <ClCompile Include="R_Backend_LOD.cpp" />
     <ClCompile Include="..\xrRenderDX10\dx10EventWrapper.cpp" />
     <ClCompile Include="..\xrRenderDX10\dx10GpuTimeline.cpp" />

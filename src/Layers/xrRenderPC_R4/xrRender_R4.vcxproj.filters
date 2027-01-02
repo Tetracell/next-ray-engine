@@ -215,10 +215,19 @@
     <ClInclude Include="..\xrRender\QueryHelper.h">
       <Filter>Core</Filter>
     </ClInclude>
-    <ClInclude Include="r2_types.h">
+    <ClInclude Include="..\xrRender\r2_types.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <ClInclude Include="r4_light_shadows.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <ClInclude Include="r4_scene.h">
       <Filter>Core</Filter>
     </ClInclude>
     <ClInclude Include="r4.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <ClInclude Include="TextureBudget.h">
       <Filter>Core</Filter>
     </ClInclude>
     <ClInclude Include="..\xrRender\r__dsgraph_types.h">
@@ -399,9 +408,6 @@
       <Filter>Core_Target</Filter>
     </ClInclude>
     <ClInclude Include="r4_hiz.h">
-      <Filter>Core_Target</Filter>
-    </ClInclude>
-    <ClInclude Include="r4_tex_stream.h">
       <Filter>Core_Target</Filter>
     </ClInclude>
     <ClInclude Include="r4_sun_receivers.h">
@@ -863,6 +869,9 @@
     <ClCompile Include="r4_R_render.cpp">
       <Filter>Core</Filter>
     </ClCompile>
+    <ClCompile Include="TextureBudget.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
     <ClCompile Include="..\xrRender\r__dsgraph_build.cpp">
       <Filter>Core</Filter>
     </ClCompile>
@@ -891,9 +900,6 @@
       <Filter>Details</Filter>
     </ClCompile>
     <ClCompile Include="..\xrRender\DetailManager_Decompress.cpp">
-      <Filter>Details</Filter>
-    </ClCompile>
-    <ClCompile Include="..\xrRender\DetailManager_soft.cpp">
       <Filter>Details</Filter>
     </ClCompile>
     <ClCompile Include="..\xrRender\DetailManager_VS.cpp">
@@ -1125,9 +1131,6 @@
       <Filter>Core_Target</Filter>
     </ClCompile>
     <ClCompile Include="r4_hiz.cpp">
-      <Filter>Core_Target</Filter>
-    </ClCompile>
-    <ClCompile Include="r4_tex_stream.cpp">
       <Filter>Core_Target</Filter>
     </ClCompile>
     <ClCompile Include="r4_sun_receivers.cpp">

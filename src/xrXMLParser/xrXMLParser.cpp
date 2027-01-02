@@ -46,7 +46,9 @@ XML_NODE* CXml::IndexedChild(XML_NODE* parent, LPCSTR tag, int index)
 	return index < int(found->nodes.size()) ? found->nodes[index] : nullptr;
 }
 
-void ParseFile(LPCSTR path, CMemoryWriter& W, IReader* F, CXml* xml)
+using ExpandedIncludes = xr_map<xr_string, xr_string>;
+
+static void ParseFile(LPCSTR path, CMemoryWriter& W, IReader* F, CXml* xml, ExpandedIncludes* includes)
 {
 	string4096 str;
 
@@ -85,7 +87,7 @@ void ParseFile(LPCSTR path, CMemoryWriter& W, IReader* F, CXml* xml)
 								R_ASSERT2(false, str);
 							}
 
-							ParseFile(path, W, I, xml);
+							ParseFile(path, W, I, xml, includes);
 							FS.r_close(I);
 						}
 						else
@@ -99,7 +101,7 @@ void ParseFile(LPCSTR path, CMemoryWriter& W, IReader* F, CXml* xml)
 								R_ASSERT2(false, str);
 							}
 
-							ParseFile(path, W, I, xml);
+							ParseFile(path, W, I, xml, includes);
 							FS.r_close(I);
 						}
 					}
@@ -114,6 +116,17 @@ void ParseFile(LPCSTR path, CMemoryWriter& W, IReader* F, CXml* xml)
 
 				if (!strstr(inc_name, "*.xml"))
 				{
+					const bool cache = includes && !strncmp(inc_name, "gameplay\\", 9);
+					if (cache)
+					{
+						const auto found = includes->find(inc_name);
+						if (found != includes->end())
+						{
+							const auto& text = found->second;
+							W.w(text.data(), u32(text.size()));
+							continue;
+						}
+					}
 					if (!I)
 						I = FS.r_open(path, inc_name);
 
@@ -123,8 +136,11 @@ void ParseFile(LPCSTR path, CMemoryWriter& W, IReader* F, CXml* xml)
 						xr_sprintf(str, "XML file[%s] parsing failed. Can't find include file:[%s]", path, inc_name);
 						R_ASSERT2(false, str);
 					}
-					ParseFile(path, W, I, xml);
+					const auto start = W.tell();
+					ParseFile(path, W, I, xml, includes);
 					FS.r_close(I);
+					if (cache && W.tell() > start)
+						includes->emplace(inc_name, xr_string(reinterpret_cast<const char*>(W.pointer() + start), W.tell() - start));
 				}
 			}
 		}
@@ -152,7 +168,12 @@ void CXml::Load(LPCSTR path, LPCSTR xml_filename)
 	R_ASSERT2(F, xml_filename);
 
 	CMemoryWriter W;
-	ParseFile(path, W, F, this);
+	{
+		// Gameplay files can include the same sections many times. Reuse their
+		// expanded text within one document, then release it before running Lua.
+		ExpandedIncludes includes;
+		ParseFile(path, W, F, this, !strncmp(xml_filename, "gameplay\\", 9) ? &includes : nullptr);
+	}
 	W.w_stringZ("");
 	FS.r_close(F);
 

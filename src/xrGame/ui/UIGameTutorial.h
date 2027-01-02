@@ -13,8 +13,10 @@ protected:
 	CUIWindow* m_UIWindow;
 	ref_sound m_global_sound;
 	xr_deque<CUISequenceItem*> m_sequencer_items;
+	u32 m_replay_id; // id of the latest held-key replay, see ReplayInterrupted()
 
 	IInputReceiver* ForwardTarget();
+	bool ReplayInterrupted(u32 replay_id);
 	CUISequenceItem* GetNextItem();
 	shared_str m_start_lua_function;
 	shared_str m_stop_lua_function;
@@ -50,6 +52,7 @@ public:
 
 	virtual void IR_OnMouseWheel(int direction);
 	virtual void IR_OnActivate(void);
+	virtual void IR_OnReleasedBelow(IInputReceiver* p);
 	bool Persistent() { return !!m_flags.test(etsPersistent); }
 
 	xr_delegate<void()> m_on_destroy_event;
@@ -63,6 +66,7 @@ public:
 		etsPlayEachItem = (1 << 4),
 		etsActive = (1 << 5),
 		etsOverMainMenu = (1 << 6),
+		etsStarted = (1 << 7), // Start() has returned
 	};
 
 	Flags32 m_flags;

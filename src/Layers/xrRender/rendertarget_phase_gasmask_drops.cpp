@@ -25,23 +25,23 @@ void CRenderTarget::phase_gasmask_drops()
 #if defined(USE_DX10) || defined(USE_DX11)
 	ref_rt& dest_rt = overlay_target(); // after an upscaler: output resolution (phase_screen_overlays_upscaled)
 	if (RImplementation.o.ssfx_core)
-		u_setrt(rt_sceneFinal, nullptr, nullptr, nullptr);
+		u_setrt(RCache, rt_sceneFinal, nullptr, nullptr, nullptr);
 	else
-		u_setrt(dest_rt, nullptr, nullptr, nullptr);
+		u_setrt(RCache, dest_rt, nullptr, nullptr, nullptr);
 #else
-    u_setrt(rt_Generic_0, nullptr, nullptr, nullptr);
+    u_setrt(RCache, rt_Generic_0, nullptr, nullptr, nullptr);
 #endif		
 
     RCache.set_CullMode(CULL_NONE);
     RCache.set_Stencil(FALSE);
 
     //Fill vertex buffer
-    FVF::TL* pv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, Offset);
+    FVF::TL* pv = (FVF::TL*)dxRenderDeviceRender::Instance().Vertex.Lock(4, g_combine->vb_stride, Offset);
     pv->set(0, float(h), d_Z, d_W, C, p0.x, p1.y); pv++;
     pv->set(0, 0, d_Z, d_W, C, p0.x, p0.y); pv++;
     pv->set(float(w), float(h), d_Z, d_W, C, p1.x, p1.y); pv++;
     pv->set(float(w), 0, d_Z, d_W, C, p1.x, p0.y); pv++;
-    RCache.Vertex.Unlock(4, g_combine->vb_stride);
+    dxRenderDeviceRender::Instance().Vertex.Unlock(4, g_combine->vb_stride);
 
     //Set pass
     RCache.set_Element(s_gasmask_drops->E[0]);

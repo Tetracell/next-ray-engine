@@ -50,7 +50,11 @@ void _VertexStream::Create()
 void _VertexStream::Destroy()
 {
 	HW.stats_manager.decrement_stats_vb(pVB);
+#if !defined(USE_DX10) && !defined(USE_DX11)
+	dx9_release_reset_resource(pVB, "dynamic vertex buffer");
+#else
 	_RELEASE(pVB);
+#endif
 	_clear();
 }
 
@@ -85,7 +89,8 @@ void* _VertexStream::Lock(u32 vl_Count, u32 Stride, u32& vOffset)
 		mDiscardID ++;
 
 #if defined(USE_DX11)
-		HW.pContext->Map(pVB, 0, D3D_MAP_WRITE_DISCARD, 0, &MappedSubRes);
+		// Dynamic stream uploads are immediate-only until buffer ownership is split per backend context.
+		HW.get_context(CHW::IMM_CTX_ID)->Map(pVB, 0, D3D_MAP_WRITE_DISCARD, 0, &MappedSubRes);
 		pData = (BYTE*)MappedSubRes.pData;
 		pData += vOffset;
 #elif defined(USE_DX10)
@@ -107,7 +112,7 @@ void* _VertexStream::Lock(u32 vl_Count, u32 Stride, u32& vOffset)
 		vOffset = vl_mPosition;
 
 #if defined(USE_DX11)
-		HW.pContext->Map(pVB, 0, D3D_MAP_WRITE_NO_OVERWRITE, 0, &MappedSubRes);
+		HW.get_context(CHW::IMM_CTX_ID)->Map(pVB, 0, D3D_MAP_WRITE_NO_OVERWRITE, 0, &MappedSubRes);
 		pData = (BYTE*)MappedSubRes.pData;
 		pData += vOffset * Stride;
 #elif defined(USE_DX10)
@@ -139,7 +144,7 @@ void _VertexStream::Unlock(u32 Count, u32 Stride)
 	VERIFY(pVB);
 
 #if defined(USE_DX11)
-	HW.pContext->Unmap(pVB, 0);
+	HW.get_context(CHW::IMM_CTX_ID)->Unmap(pVB, 0);
 #elif defined(USE_DX10)
 	pVB->Unmap();
 #else	//	USE_DX10
@@ -212,7 +217,11 @@ void _IndexStream::Create()
 void _IndexStream::Destroy()
 {
 	HW.stats_manager.decrement_stats_ib(pIB);
+#if !defined(USE_DX10) && !defined(USE_DX11)
+	dx9_release_reset_resource(pIB, "dynamic index buffer");
+#else
 	_RELEASE(pIB);
+#endif
 	_clear();
 }
 
@@ -240,7 +249,7 @@ u16* _IndexStream::Lock(u32 Count, u32& vOffset)
 	}
 #if defined(USE_DX11)
 	D3D_MAP MapMode = (dwFlags == LOCKFLAGS_APPEND) ? D3D_MAP_WRITE_NO_OVERWRITE : D3D_MAP_WRITE_DISCARD;
-	HW.pContext->Map(pIB, 0, MapMode, 0, &MappedSubRes);
+	HW.get_context(CHW::IMM_CTX_ID)->Map(pIB, 0, MapMode, 0, &MappedSubRes);
 	pLockedData = (BYTE*)MappedSubRes.pData;
 	pLockedData += mPosition * 2;
 #elif defined(USE_DX10)
@@ -264,7 +273,7 @@ void _IndexStream::Unlock(u32 RealCount)
 	mPosition += RealCount;
 	VERIFY(pIB);
 #if defined(USE_DX11)
-	HW.pContext->Unmap(pIB, 0);
+	HW.get_context(CHW::IMM_CTX_ID)->Unmap(pIB, 0);
 #elif defined(USE_DX10)
 	pIB->Unmap();
 #else	//	USE_DX10

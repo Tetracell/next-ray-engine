@@ -87,7 +87,8 @@ BOOL CPhantom::net_Spawn(CSE_Abstract* DC)
 	SetfHealth(0.001f);
 
 	// orientate to enemy
-	XFORM().k.sub(m_enemy->Position(), Position()).normalize();
+	if (m_enemy)
+		XFORM().k.sub(m_enemy->Position(), Position()).normalize();
 	XFORM().j.set(0, 1, 0);
 	XFORM().i.crossproduct(XFORM().j, XFORM().k);
 	XFORM().k.getHP(vHP.x, vHP.y);
@@ -125,6 +126,8 @@ void CPhantom::net_Destroy()
 void CPhantom::net_Relcase(CObject* O)
 {
 	inherited::net_Relcase(O);
+
+	// the next update takes the actor instead
 	if (m_enemy == O)
 		m_enemy = nullptr;
 }
@@ -270,6 +273,8 @@ void CPhantom::UpdateFlyMedia()
 {
 	if (!m_enemy)
 		m_enemy = Level().CurrentEntity();
+	if (!m_enemy)
+		return;
 
 	if (!m_enemy)
 		return;

@@ -143,10 +143,16 @@ public:
 	~CLocatorAPI();
 	void _initialize(u32 flags, LPCSTR target_folder = 0, LPCSTR fs_name = 0);
 	void _destroy();
+	// Frees the lock when the calling thread ran out of memory while adding a file and will not return there
+	void unlock_failed_file_add();
 
 	CStreamReader* rs_open(LPCSTR initial, LPCSTR N);
 	IReader* r_open(LPCSTR initial, LPCSTR N);
 	IC IReader* r_open(LPCSTR N) { return r_open(0, N); }
+	// For files the engine can do without, a failed read gives 0
+	// A failed write is only logged and its file deleted unless kept
+	IReader* r_open_optional(LPCSTR N);
+	IWriter* w_open_optional(LPCSTR N, bool keep_failed = false);
 	void r_close(IReader*& S);
 	void r_close(CStreamReader*& fs);
 
@@ -154,7 +160,8 @@ public:
 	IC IWriter* w_open(LPCSTR N) { return w_open(0, N); }
 	IWriter* w_open_ex(LPCSTR initial, LPCSTR N);
 	IC IWriter* w_open_ex(LPCSTR N) { return w_open_ex(0, N); }
-	void w_close(IWriter*& S);
+	// False when the file is missing or an optional one could not be written in full
+	bool w_close(IWriter*& S);
 
 	const file* exist(LPCSTR N);
 	const file* exist(LPCSTR path, LPCSTR name);
@@ -171,7 +178,8 @@ public:
 	void file_delete(LPCSTR path, LPCSTR nm);
 	void file_delete(LPCSTR full_path) { file_delete(0, full_path); }
 	void file_copy(LPCSTR src, LPCSTR dest);
-	void file_rename(LPCSTR src, LPCSTR dest, bool bOwerwrite = true);
+	// A failed rename leaves both files as they were
+	bool file_rename(LPCSTR src, LPCSTR dest, bool bOwerwrite = true);
 	int file_length(LPCSTR src);
 
 	u32 get_file_age(LPCSTR nm);

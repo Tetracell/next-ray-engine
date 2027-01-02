@@ -13,12 +13,14 @@ public:
 
 	bool Similar(dx10ConstantBuffer& _in);
 	ID3DBuffer* GetBuffer() { return m_pBuffer; }
-	// The render (CBackend::constants_epoch) the per-frame constant handlers last wrote this buffer in. Buffers with
-	// one layout are shared by every shader using it, so a table whose buffers were all written in this render skips
-	// its per-frame handlers (CBackend::set_Constants)
-	u32 frame_written = u32(-1);
+	LPCSTR GetBufferName() const { return m_strBufferName.c_str(); }
 
-	void Flush();
+#ifdef USE_DX11
+	// Context registry the buffer belongs to.
+	u32 m_context_id{u32(-1)};
+#endif
+
+	void Flush(u32 context_id);
 
 	//	Set copy data into constant buffer
 	//	Plain buffer member
@@ -36,8 +38,6 @@ public:
 
 private:
 	Fvector4* Access(u16 offset);
-	// Copies data at offset; the buffer is uploaded again only when the data differs
-	void Write(u32 offset, const void* data, u32 size);
 
 private:
 	shared_str m_strBufferName;
@@ -47,15 +47,12 @@ private:
 	u32 m_uiMembersCRC;
 	xr_vector<D3D_SHADER_TYPE_DESC> m_MembersList;
 	xr_vector<shared_str> m_MembersNames;
+	xr_vector<u32> m_MembersOffsets;
 
 	ID3DBuffer* m_pBuffer;
 	u32 m_uiBufferSize; //	Cache buffer size for debug validation
 	void* m_pBufferData;
 	bool m_bChanged;
-	// Tree instancing's xr_tree_instances is only written with AccessDirect, a few trees of its 32 at a time: Flush
-	// uploads the part the last AccessDirect wrote (the shader reads no further)
-	bool m_bDirectOnly = false;
-	u32 m_uiDirectEnd = 0;
 
 	static const u32 lineSize = sizeof(Fvector4);
 

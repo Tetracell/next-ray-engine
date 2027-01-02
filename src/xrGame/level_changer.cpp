@@ -177,6 +177,9 @@ void CLevelChanger::feel_touch_new(CObject* tpObject)
 
 	if (m_bSilentMode || g_rc_silent_level_changers)
 	{
+		if (!m_b_enabled)
+			return;
+
 		send_change_level(m_game_vertex_id, m_level_vertex_id, m_position, m_angles);
 		return;
 	}

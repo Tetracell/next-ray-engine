@@ -137,8 +137,6 @@ void CRender::level_Load(IReader* fs)
 	b_loaded = TRUE;
 }
 
-namespace tex_streaming { void clear(); }
-
 extern void tree_instancing_reset();
 
 void CRender::level_Unload()
@@ -147,12 +145,7 @@ void CRender::level_Unload()
 	if (!b_loaded) return;
 	tree_instancing_reset();
 
-	tex_streaming::clear();
-
-	GMBase.clear();
-	GMRainWet.clear();
-	for (sun::cascade& cascade : m_sun_cascades)
-		cascade.GMCascade.clear();
+	clear_level_graphs();
 
 	u32 I;
 

@@ -18,6 +18,10 @@
 
 #include "../../xrEngine/xr_object.h"
 
+#ifndef PIX_EVENT_CTX
+#define PIX_EVENT_CTX(C, Name) do { } while (false)
+#endif
+
 using namespace R_dsgraph;
 
 extern float r_ssaDISCARD;
@@ -34,6 +38,11 @@ ICF bool R4FullDetailRejectSpatial(ISpatial* spatial, bool normalPhase)
 #if RENDER == R_R4
 	if (ps_r4_full_detail_distance_scale >= 1.f || !normalPhase || !spatial || !g_pGamePersistent ||
 		!g_pGamePersistent->Environment().CurrentEnv)
+		return false;
+
+	IRenderable* renderable = spatial->dcast_Renderable();
+	if (renderable && renderable->renderable.visual &&
+		renderable->renderable.visual->flags.test(IRenderVisualFlags::eIgnoreOptimization))
 		return false;
 
 	const float farPlane = g_pGamePersistent->Environment().CurrentEnv->far_plane;
@@ -116,8 +125,11 @@ namespace tree_instancing
 	static xr_unordered_map<u64, variant> s_variants; // by the original pass
 	static shared_str s_instances_name;
 
+	static xrCriticalSection s_variants_lock; // MT renderer: static ranges are recorded on several threads
+
 	static variant* get(SPass& pass)
 	{
+		xrCriticalSectionGuard guard(&s_variants_lock);
 		variant& v = s_variants[u64(size_t(&pass))];
 		if (v.orig_vs == &*pass.vs && v.orig_constants == &*pass.constants)
 			return v.valid ? &v : nullptr;
@@ -193,6 +205,7 @@ namespace tree_instancing
 
 void tree_instancing_reset()
 {
+	xrCriticalSectionGuard guard(&tree_instancing::s_variants_lock);
 	tree_instancing::s_variants.clear();
 }
 #endif
@@ -201,39 +214,49 @@ namespace
 {
 class CCustomFOVInitializer
 {
+	CBackend& cmd_list;
 	bool enabled;
 	bool near_depth;
 	Fmatrix saved_project;
-	Fmatrix saved_full;
 
 public:
-	explicit CCustomFOVInitializer(float fov, bool adjust_depth = false)
-		: enabled(fov != 0.f), near_depth(adjust_depth)
+	explicit CCustomFOVInitializer(CBackend& cmd_list_in, float fov, bool adjust_depth = false)
+		: cmd_list(cmd_list_in), enabled(fov != 0.f), near_depth(adjust_depth)
 	{
 		if (!enabled) return;
-		saved_project = RCache.get_xform_project();
-		saved_full = Device.mFullTransform;
+		saved_project = cmd_list.get_xform_project();
 		Fmatrix project;
 		project.build_projection(deg2rad(fov), Device.fASPECT, R_VIEWPORT_NEAR,
 			g_pGamePersistent->Environment().CurrentEnv->far_plane);
-		if (near_depth) RImplementation.rmNear();
-		Device.mFullTransform.mul(project, Device.mView);
-		RCache.set_xform_project(project);
+		if (near_depth) RImplementation.rmNear(cmd_list);
+		cmd_list.set_xform_project(project);
 	}
 
 	~CCustomFOVInitializer()
 	{
 		if (!enabled) return;
-		if (near_depth) RImplementation.rmNormal();
-		Device.mFullTransform = saved_full;
-		RCache.set_xform_project(saved_project);
+		if (near_depth) RImplementation.rmNormal(cmd_list);
+		cmd_list.set_xform_project(saved_project);
 	}
 };
+
+ICF void apply_graph_object(CBackend& commands, IRenderable* object, u32 phase)
+{
+#if RENDER == R_R4
+	RImplementation.apply_object(commands, object, phase);
+#else
+	RImplementation.apply_object(commands, object);
+#endif
+	commands.apply_lmaterial();
+}
 }
 
 template<typename T, bool Reverse, bool BusMask>
 void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T, Reverse>& graph, bool _clear)
 {
+	CBackend& commands = render_backend();
+    PIX_EVENT_CTX(commands, dsgraph_render_graph_sorted);
+
     if (graph.empty())
         return;
 
@@ -244,278 +267,281 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 	{
 		dxRender_Visual* V = item.pVisual;
 		VERIFY(V && V->shader._get());
-		RCache.set_Element(item.pSE);
+		commands.set_Element(item.pSE);
 #if defined(USE_DX10) || defined(USE_DX11)
 		if constexpr (BusMask)
-			bus_mask_apply(item.bus_tag);
+			bus_mask_apply(commands, item.bus_tag);
 #endif
-		CCustomFOVInitializer projection(item.fov);
-		RCache.set_xform_world(*item.pMatrix);
-		RImplementation.apply_object(item.pObject);
-		RImplementation.apply_lmaterial();
+		CCustomFOVInitializer projection(commands, item.fov);
+		commands.set_xform_world(*item.pMatrix);
+		apply_graph_object(commands, item.pObject, i_phase);
 		//if (item.b_hud_mode)
 		//{
 		//	//new feature
 		//}
-		V->Render(calcLOD(item.ssa, V->vis.sphere.R));
+		V->Render(commands, calcLOD(item.ssa, V->vis.sphere.R), i_phase);
 	}
 
 	if (_clear)
 		graph.clear();
 
-	RCache.set_xform_world(Fidentity);
+	commands.set_xform_world(Fidentity);
+}
+
+void CDSGraphManager::sort_render_queue(RenderQueue& queue)
+{
+	PROF_EVENT("r_dsgraph_sort", PROF_CAT(Rendering));
+	if (queue.size() < 4096)
+		std::sort(queue.begin(), queue.end());
+	else
+		xr_parallel_sort(queue.begin(), queue.end());
+
+#ifdef USE_DX11
+	// Trees of the same geometry next to each other in each run of the same state (instKey, set when captured), the
+	// ones that share a draw first and the single ones after them (instKey 0), so the run switches shaders once
+	// Only static trees get an instKey (r__dsgraph_build.cpp), so any queue can go through this
+	if (ps_r4_tree_instancing)
+	{
+		for (size_t begin = 0, end; begin < queue.size(); begin = end)
+		{
+			end = begin + 1;
+			while (end < queue.size() && queue[end].sortKey == queue[begin].sortKey)
+				end++;
+			if (!queue[begin].instKey)
+				continue;
+			if (end - begin < 2)
+			{
+				queue[begin].instKey = 0;
+				continue;
+			}
+			PROF_EVENT("tree instancing: order");
+			std::sort(queue.begin() + begin, queue.begin() + end,
+				[](const RenderPacket& a, const RenderPacket& b) { return a.instKey < b.instKey; });
+			for (size_t i = begin, run_end; i < end; i = run_end)
+			{
+				run_end = i + 1;
+				while (run_end < end && queue[run_end].instKey == queue[i].instKey)
+					run_end++;
+				if (run_end - i == 1)
+					queue[i].instKey = 0;
+			}
+			// 0 - 1 wraps to the largest: the single ones last
+			std::sort(queue.begin() + begin, queue.begin() + end,
+				[](const RenderPacket& a, const RenderPacket& b) { return a.instKey - 1 < b.instKey - 1; });
+		}
+	}
+#endif
+}
+
+template<bool BusMask>
+void CDSGraphManager::render_queue_range(CBackend& render_backend, const RenderPacket* packets, u32 count,
+	u32 phase, bool static_geometry)
+{
+	PROF_EVENT("r_dsgraph_submit", PROF_CAT(Rendering));
+#if RENDER == R_R4
+	// Shadow queues and scene ranges can share a backend. The local cache
+	// starts null, so clear optional stages absent on the first draw.
+	if constexpr (!BusMask)
+	{
+		const auto& first = packets[0];
+		if (!first.pPS) render_backend.set_PS(nullptr);
+		if (!first.pGS) render_backend.set_GS(nullptr);
+		if (!first.pHS) render_backend.set_HS(nullptr);
+		if (!first.pDS) render_backend.set_DS(nullptr);
+	}
+#endif
+	vs_type pVS = nullptr;
+
+#if defined(USE_DX10) || defined(USE_DX11)
+	gs_type pGS = nullptr;
+#endif
+
+	ps_type pPS = nullptr;
+
+#ifdef USE_DX11
+	hs_type pHS = nullptr;
+	ds_type pDS = nullptr;
+#endif
+
+	R_constant_table* pCS = nullptr;
+	ID3DState* pState = nullptr;
+	STextureList* pTextures = nullptr;
+#ifdef USE_DX11
+	const bool instancing = ps_r4_tree_instancing && static_geometry &&
+		(phase == CRender::PHASE_NORMAL || phase == CRender::PHASE_SMAP);
+	vs_type inst_for_vs = nullptr;
+	R_constant_table* inst_for_cs = nullptr;
+	tree_instancing::variant* inst_cached = nullptr;
+#endif
+
+	u64 high = 0;
+
+	for (u32 i = 0; i < count; ++i)
+	{
+		const auto& packet = packets[i];
+#if defined(USE_DX10) || defined(USE_DX11)
+		u32 value = 0;
+		if constexpr (BusMask)
+		{
+			value = bus_mask_value(packet.item.pObject, packet.item.bus_tag);
+			if (!value)
+				continue;
+		}
+#endif
+
+		const auto& currentKey = packet.sortKey;
+		if (i == 0 || currentKey.high != high)
+		{
+			high = currentKey.high;
+
+			if (packet.pState != pState)
+			{
+				pState = packet.pState;
+				render_backend.set_States(pState);
+			}
+
+#if defined(USE_DX10) || defined(USE_DX11)
+			if (packet.pGS != pGS)
+			{
+				pGS = packet.pGS;
+				render_backend.set_GS(pGS);
+			}
+#endif
+
+#ifdef USE_DX11
+			if (packet.pHS != pHS)
+			{
+				pHS = packet.pHS;
+				render_backend.set_HS(pHS);
+			}
+			if (packet.pDS != pDS)
+			{
+				pDS = packet.pDS;
+				render_backend.set_DS(pDS);
+			}
+#endif
+		}
+
+#ifdef USE_DX11
+		// Tree instancing: a run of two or more packets with the same state and geometry (within this range), drawn
+		// with the pass's instanced variant (a single tree is drawn as before)
+		tree_instancing::variant* inst = nullptr;
+		u32 run_end = i + 1;
+		if (instancing && packet.instKey)
+		{
+			while (run_end < count && packets[run_end].instKey == packet.instKey && packets[run_end].sortKey == packet.sortKey)
+				run_end++;
+			if (run_end - i >= 2)
+			{
+				if (packet.pVS != inst_for_vs || packet.pCS != inst_for_cs)
+				{
+					inst_for_vs = packet.pVS;
+					inst_for_cs = packet.pCS;
+					u32 iPass = 0;
+					SPass* pass = nullptr;
+					for (; iPass < SHADER_PASSES_MAX && !pass; ++iPass)
+						pass = tree_instancing::pass_of(packet, iPass);
+					inst_cached = pass ? tree_instancing::get(*pass) : nullptr;
+				}
+				inst = inst_cached;
+			}
+		}
+		vs_type packet_vs = inst ? &*inst->vs : packet.pVS;
+		R_constant_table* packet_cs = inst ? &*inst->constants : packet.pCS;
+#else
+		vs_type packet_vs = packet.pVS;
+		R_constant_table* packet_cs = packet.pCS;
+#endif
+
+		// Compare low key stuff regardless, too high collision probability
+		if (packet_vs != pVS)
+		{
+			pVS = packet_vs;
+			render_backend.set_VS(pVS);
+		}
+
+		if constexpr (!BusMask)
+		{
+			if (packet.pPS != pPS)
+			{
+				pPS = packet.pPS;
+				render_backend.set_PS(pPS);
+			}
+		}
+
+		if (packet_cs != pCS)
+		{
+			pCS = packet_cs;
+			render_backend.set_Constants(pCS);
+		}
+
+		if (packet.pTextures != pTextures)
+		{
+			pTextures = packet.pTextures;
+			render_backend.set_Textures(pTextures);
+			render_backend.apply_lmaterial();
+		}
+
+		auto& item = packet.item;
+		// Opaque custom-FOV geometry keeps all of its original material passes.
+		CCustomFOVInitializer projection(render_backend, item.fov, true);
+		if (!static_geometry)
+		{
+			render_backend.set_xform_world(*item.pMatrix);
+			apply_graph_object(render_backend, item.pObject, phase);
+		}
+
+#ifdef USE_DX11
+		if (inst)
+		{
+			PROF_EVENT("tree instancing: draw");
+			const u32 n_run = run_end - i;
+			FTreeVisual* first = static_cast<FTreeVisual*>(item.pVisual);
+			const float run_LOD = calcLOD(item.ssa, item.pVisual->vis.sphere.R);
+			render_backend.LOD.set_LOD(run_LOD);
+			for (u32 done = 0; done < n_run; done += tree_instancing::instances_max)
+			{
+				const u32 n = _min(n_run - done, tree_instancing::instances_max);
+				void* data = nullptr;
+				render_backend.get_ConstantDirect(tree_instancing::s_instances_name, n * FTreeVisual::instance_rows * sizeof(Fvector4),
+					&data, nullptr, nullptr);
+				if (!data)
+					break;
+				Fvector4* rows = (Fvector4*)data;
+				for (u32 k = 0; k < n; k++)
+					static_cast<FTreeVisual*>(packets[i + done + k].item.pVisual)->write_instance(render_backend,
+						rows + k * FTreeVisual::instance_rows);
+				first->render_instances(render_backend, run_LOD, phase, n);
+			}
+			i = run_end - 1;
+			continue;
+		}
+#endif
+		float LOD = calcLOD(item.ssa, item.pVisual->vis.sphere.R);
+#ifdef USE_DX11
+		render_backend.LOD.set_LOD(LOD);
+#endif
+#if defined(USE_DX10) || defined(USE_DX11)
+		if constexpr (BusMask)
+			bus_mask_apply(render_backend, value);
+#endif
+		item.pVisual->Render(render_backend, LOD, phase);
+	}
 }
 
 template<bool BusMask>
 void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _priority, bool _clear, bool static_geometry)
 {
-	RCache.set_xform_world(Fidentity);
-
-	for (u32 iPass = 0; iPass < SHADER_PASSES_MAX; ++iPass)
+	CBackend& commands = render_backend();
+	PIX_EVENT_CTX(commands, dsgraph_render_graph);
+	commands.set_xform_world(Fidentity);
+	for (auto& queue : queues[_priority])
 	{
-		auto& queue = queues[_priority][iPass];
 		if (queue.empty())
 			continue;
-
-		// 1. Sort by generated sort key to replicate previous fixed map behaviour
 		if constexpr (!BusMask)
-		{
-			PROF_EVENT("r_dsgraph_sort", PROF_CAT(Rendering));
-			if (queue.size() < 4096)
-				std::sort(queue.begin(), queue.end());
-			else
-				xr_parallel_sort(queue.begin(), queue.end());
-		}
-
-#ifdef USE_DX11
-		// Trees of the same geometry next to each other in each run of the same state (instKey, set when captured), the
-		// ones that share a draw first and the single ones after them (instKey 0), so the run switches shaders once
-		const bool instancing = ps_r4_tree_instancing && static_geometry &&
-			(RImplementation.phase == CRender::PHASE_NORMAL || RImplementation.phase == CRender::PHASE_SMAP);
-		if (instancing)
-		{
-			for (size_t begin = 0, end; begin < queue.size(); begin = end)
-			{
-				end = begin + 1;
-				while (end < queue.size() && queue[end].sortKey == queue[begin].sortKey)
-					end++;
-				if (!queue[begin].instKey)
-					continue;
-				if (end - begin < 2)
-				{
-					queue[begin].instKey = 0;
-					continue;
-				}
-				PROF_EVENT("tree instancing: order");
-				std::sort(queue.begin() + begin, queue.begin() + end,
-					[](const RenderPacket& a, const RenderPacket& b) { return a.instKey < b.instKey; });
-				for (size_t i = begin, run_end; i < end; i = run_end)
-				{
-					run_end = i + 1;
-					while (run_end < end && queue[run_end].instKey == queue[i].instKey)
-						run_end++;
-					if (run_end - i == 1)
-						queue[i].instKey = 0;
-				}
-				// 0 - 1 wraps to the largest: the single ones last
-				std::sort(queue.begin() + begin, queue.begin() + end,
-					[](const RenderPacket& a, const RenderPacket& b) { return a.instKey - 1 < b.instKey - 1; });
-			}
-		}
-#endif
-
-		// 2. Render
-		PROF_EVENT("r_dsgraph_submit", PROF_CAT(Rendering));
-		vs_type pVS = nullptr;
-
-#if defined(USE_DX10) || defined(USE_DX11)
-		gs_type pGS = nullptr;
-#endif
-
-		ps_type pPS = nullptr;
-
-#ifdef USE_DX11
-		hs_type pHS = nullptr;
-		ds_type pDS = nullptr;
-#endif
-		
-		R_constant_table* pCS = nullptr;
-		ID3DState* pState = nullptr;
-#ifdef USE_DX11
-		vs_type inst_for_vs = nullptr;
-		R_constant_table* inst_for_cs = nullptr;
-		tree_instancing::variant* inst_cached = nullptr;
-#endif
-		STextureList* pTextures = nullptr;
-#ifdef USE_DX11
-		const bool split = ps_r4_gpu_passes_split && (RImplementation.phase == CRender::PHASE_NORMAL ? static_geometry : RImplementation.phase == CRender::PHASE_SMAP);
-		ps_type split_ps = nullptr;
-#endif
-
-        u64 high = 0;
-
-        for (size_t packet_index = 0; packet_index < queue.size(); ++packet_index)
-        {
-            auto& packet = queue[packet_index];
-#if defined(USE_DX10) || defined(USE_DX11)
-            u32 value = 0;
-            if constexpr (BusMask)
-            {
-                value = bus_mask_value(packet.item.pObject, packet.item.bus_tag);
-                if (!value)
-                    continue;
-            }
-#endif
-
-            auto& currentKey = packet.sortKey;
-            if (currentKey.high != high)
-            {
-                high = currentKey.high;
-
-                if (packet.pState != pState)
-                {
-                    pState = packet.pState;
-                    RCache.set_States(pState);
-                }
-
-#if defined(USE_DX10) || defined(USE_DX11)
-                if (packet.pGS != pGS)
-                {
-                    pGS = packet.pGS;
-                    RCache.set_GS(pGS);
-                }
-#endif
-
-#ifdef USE_DX11
-                if (packet.pHS != pHS)
-                {
-                    pHS = packet.pHS;
-                    RCache.set_HS(pHS);
-                }
-                if (packet.pDS != pDS)
-                {
-                    pDS = packet.pDS;
-                    RCache.set_DS(pDS);
-                }
-#endif
-            }
-
-#ifdef USE_DX11
-			// Tree instancing: a run of two or more packets with the same state and geometry, drawn with the pass's
-			// instanced variant (a single tree is drawn as before: its constants cost less than an instance's)
-			tree_instancing::variant* inst = nullptr;
-			size_t run_end = packet_index + 1;
-			if (instancing && packet.instKey)
-			{
-				while (run_end < queue.size() && queue[run_end].instKey == packet.instKey && queue[run_end].sortKey == packet.sortKey)
-					run_end++;
-				// One pass for a state's trees: looked up once
-				if (packet.pVS != inst_for_vs || packet.pCS != inst_for_cs)
-				{
-					inst_for_vs = packet.pVS;
-					inst_for_cs = packet.pCS;
-					SPass* pass = tree_instancing::pass_of(packet, iPass);
-					inst_cached = pass ? tree_instancing::get(*pass) : nullptr;
-				}
-				inst = inst_cached;
-			}
-			vs_type packet_vs = inst ? &*inst->vs : packet.pVS;
-			R_constant_table* packet_cs = inst ? &*inst->constants : packet.pCS;
-#else
-			vs_type packet_vs = packet.pVS;
-			R_constant_table* packet_cs = packet.pCS;
-#endif
-
-            // Compare low key stuff regardless, too high collision probability
-            if (packet_vs != pVS)
-            {
-                pVS = packet_vs;
-                RCache.set_VS(pVS);
-            }
-
-#ifdef USE_DX11
-			if (split && packet.pPS != split_ps)
-			{
-				if (split_ps)
-					gpu_profiler::event_end();
-				split_ps = packet.pPS;
-				gpu_profiler::event_begin(gpu_scope_name(split_ps));
-			}
-#endif
-
-            if constexpr (!BusMask)
-            {
-                if (packet.pPS != pPS)
-                {
-                    pPS = packet.pPS;
-                    RCache.set_PS(pPS);
-                }
-            }
-
-            if (packet_cs != pCS)
-            {
-                pCS = packet_cs;
-                RCache.set_Constants(pCS);
-            }
-
-            if (packet.pTextures != pTextures)
-            {
-                pTextures = packet.pTextures;
-                RCache.set_Textures(pTextures);
-                RImplementation.apply_lmaterial();
-            }
-
-			auto& item = packet.item;
-			// Opaque custom-FOV geometry keeps all of its original material passes.
-			CCustomFOVInitializer projection(item.fov, true);
-			if (!static_geometry)
-			{
-				RCache.set_xform_world(*item.pMatrix);
-				RImplementation.apply_object(item.pObject);
-				RImplementation.apply_lmaterial();
-			}
-
-#ifdef USE_DX11
-			if (inst)
-			{
-				PROF_EVENT("tree instancing: draw");
-				const u32 count = u32(run_end - packet_index);
-				FTreeVisual* first = static_cast<FTreeVisual*>(item.pVisual);
-				const float run_LOD = calcLOD(item.ssa, item.pVisual->vis.sphere.R);
-				RCache.LOD.set_LOD(run_LOD);
-				for (u32 done = 0; done < count; done += tree_instancing::instances_max)
-				{
-					const u32 n = _min(count - done, tree_instancing::instances_max);
-					void* data = nullptr;
-					RCache.get_ConstantDirect(tree_instancing::s_instances_name, n * FTreeVisual::instance_rows * sizeof(Fvector4),
-						&data, nullptr, nullptr);
-					if (!data)
-						break;
-					Fvector4* rows = (Fvector4*)data;
-					for (u32 i = 0; i < n; i++)
-						static_cast<FTreeVisual*>(queue[packet_index + done + i].item.pVisual)->write_instance(
-							rows + i * FTreeVisual::instance_rows);
-					first->render_instances(run_LOD, n);
-				}
-				packet_index = run_end - 1;
-				continue;
-			}
-#endif
-			float LOD = calcLOD(item.ssa, item.pVisual->vis.sphere.R);
-#ifdef USE_DX11
-			RCache.LOD.set_LOD(LOD);
-#endif
-#if defined(USE_DX10) || defined(USE_DX11)
-			if constexpr (BusMask)
-				bus_mask_apply(value);
-#endif
-			item.pVisual->Render(LOD);
-		}
-#ifdef USE_DX11
-		if (split_ps)
-			gpu_profiler::event_end();
-#endif
-
+			sort_render_queue(queue);
+		render_queue_range<BusMask>(commands, queue.data(), u32(queue.size()), i_phase, static_geometry);
 		if (_clear)
 			queue.clear();
 	}
@@ -553,54 +579,57 @@ void CDSGraphManager::r_dsgraph_render_bus_mask()
 	ID3DRenderTargetView* saved[4];
 	const bool ids = RImplementation.Target->rt_bus_object_id;
 	const u32 layer = bus_layer_bits;
-	bus_mask_bind(saved);
+#ifdef USE_DX11
+    	PIX_EVENT_CTX(cmd_list, DEFER_BUS_MASK);
+#endif
+	bus_mask_bind(cmd_list, saved);
 	r_dsgraph_render_graph<true>(RGraph.mapDynamicPasses, 0, !ids && !layer, false);
 	// the object ids draw in a second walk of the same items with the same depth test
 	if (ids)
 	{
-		bus_mask_pass_begin(bus_pass_id, RImplementation.Target->rt_bus_object_id->pRT, 0);
+		bus_mask_pass_begin(cmd_list, bus_pass_id, RImplementation.Target->rt_bus_object_id->pRT, 0);
 		r_dsgraph_render_graph<true>(RGraph.mapDynamicPasses, 0, !layer, false);
 	}
 	// the layer bits draw again with no depth buffer, so walls hide nothing
 	if (layer)
 	{
-		ID3DDepthStencilView* zb = RCache.get_ZB();
-		bus_mask_pass_begin(bus_pass_layer, RImplementation.Target->rt_bus_mask_layer->pRT, layer);
+		ID3DDepthStencilView* zb = cmd_list.get_ZB();
+		bus_mask_pass_begin(cmd_list, bus_pass_layer, RImplementation.Target->rt_bus_mask_layer->pRT, layer);
 		r_dsgraph_render_graph<true>(RGraph.mapDynamicPasses, 0, true, false);
-		RCache.set_ZB(zb);
+		cmd_list.set_ZB(zb);
 	}
-	bus_mask_unbind(saved);
+	bus_mask_unbind(cmd_list, saved);
 }
 
 // a leaf with its per-object constants over the states the caller set, in its own field of view when it has one
 template <typename Item>
-static void bus_leaf_render(const Item& item)
+static void bus_leaf_render(CBackend& cmd_list, const Item& item)
 {
 	// queue draws take the near depth range, sorted ones keep the scene's
-	CCustomFOVInitializer projection(item.fov, !item.pSE->flags.bStrictB2F);
-	RCache.set_xform_world(*item.pMatrix);
-	RImplementation.apply_object(item.pObject);
-	RImplementation.apply_lmaterial();
+	CCustomFOVInitializer projection(cmd_list, item.fov, !item.pSE->flags.bStrictB2F);
+	cmd_list.set_xform_world(*item.pMatrix);
+	RImplementation.apply_object(cmd_list, item.pObject);
+	cmd_list.apply_lmaterial();
 
 	float LOD = calcLOD(item.ssa, item.pVisual->vis.sphere.R);
 #ifdef USE_DX11
-	RCache.LOD.set_LOD(LOD);
+	cmd_list.LOD.set_LOD(LOD);
 #endif
-	item.pVisual->Render(LOD);
+	item.pVisual->Render(cmd_list, LOD, IRender_interface::PHASE_NORMAL);
 }
 
 // one tagged forward draw into the bound mask target over states already set, a particle covers what it draws and a mesh copies its pass coverage
 template <typename Item>
-static void bus_forward_draw(const Item& item, u32 value)
+static void bus_forward_draw(CBackend& cmd_list, const Item& item, u32 value)
 {
 	bool moved = false;
 	if (item.pVisual->dcast_ParticleCustom())
-		bus_mask_apply_particle(value, item.pSE->passes[0]._get());
+		bus_mask_apply_particle(cmd_list, value, item.pSE->passes[0]._get());
 	else
-		moved = bus_mask_apply_mesh(value, item.pSE->passes[0]._get());
-	bus_leaf_render(item);
+		moved = bus_mask_apply_mesh(cmd_list, value, item.pSE->passes[0]._get());
+	bus_leaf_render(cmd_list, item);
 	if (moved)
-		bus_mask_slot0_restore();
+		bus_mask_slot0_restore(cmd_list);
 }
 
 // what a tagged item writes in the walk that runs, a particle its tag in the particle pass alone, a HUD particle or an additive mesh nothing
@@ -632,7 +661,7 @@ static void bus_forward_kind(const Item& item, u32 mesh_bits, bool& meshes, bool
 
 // the kept queue 1 packets, the kept sorted items and the hidden list into the target the walk points at
 template <typename Packets, typename Sorted, typename Hidden>
-static void bus_forward_walk(Packets& packets, Sorted& sorted, Hidden& hidden)
+static void bus_forward_walk(CBackend& cmd_list, Packets& packets, Sorted& sorted, Hidden& hidden)
 {
 	for (auto& packet : packets)
 	{
@@ -640,26 +669,26 @@ static void bus_forward_walk(Packets& packets, Sorted& sorted, Hidden& hidden)
 		const u32 value = bus_forward_value(item, CDSGraphManager::bus_forward_bits);
 		if (!value)
 			continue;
-		RCache.set_States(packet.pState);
-		RCache.set_GS(packet.pGS);
+		cmd_list.set_States(packet.pState);
+		cmd_list.set_GS(packet.pGS);
 #ifdef USE_DX11
-		RCache.set_HS(packet.pHS);
-		RCache.set_DS(packet.pDS);
+		cmd_list.set_HS(packet.pHS);
+		cmd_list.set_DS(packet.pDS);
 #endif
-		RCache.set_VS(packet.pVS);
-		RCache.set_Constants(packet.pCS);
-		RCache.set_Textures(packet.pTextures);
-		bus_forward_draw(item, value);
+		cmd_list.set_VS(packet.pVS);
+		cmd_list.set_Constants(packet.pCS);
+		cmd_list.set_Textures(packet.pTextures);
+		bus_forward_draw(cmd_list, item, value);
 	}
-	auto elements = [](auto& list, u32 mesh_bits)
+	auto elements = [&cmd_list](auto& list, u32 mesh_bits)
 	{
 		for (auto& item : list)
 		{
 			const u32 value = bus_forward_value(item, mesh_bits);
 			if (!value)
 				continue;
-			RCache.set_Element(item.pSE);
-			bus_forward_draw(item, value);
+			cmd_list.set_Element(item.pSE);
+			bus_forward_draw(cmd_list, item, value);
 		}
 	};
 	elements(sorted, CDSGraphManager::bus_forward_bits);
@@ -668,10 +697,10 @@ static void bus_forward_walk(Packets& packets, Sorted& sorted, Hidden& hidden)
 
 // the hidden leaves of this walk that write depth, with their own elements into the hidden depth and no colour target
 template <typename Hidden>
-static void bus_hidden_depth_pass(Hidden& list, ID3DRenderTargetView* rt)
+static void bus_hidden_depth_pass(CBackend& cmd_list, Hidden& list, ID3DRenderTargetView* rt)
 {
-	RCache.set_RT(nullptr, 0);
-	RCache.set_ZB(RImplementation.Target->rt_bus_hidden_depth->pZRT);
+	cmd_list.set_RT(nullptr, 0);
+	cmd_list.set_ZB(RImplementation.Target->rt_bus_hidden_depth->pZRT);
 	for (auto& item : list)
 	{
 		if (item.pVisual->dcast_ParticleCustom())
@@ -679,17 +708,17 @@ static void bus_hidden_depth_pass(Hidden& list, ID3DRenderTargetView* rt)
 		const SPass* pass = item.pSE->passes[0]._get();
 		if (!bus_hidden_writes_depth(pass) || !bus_mask_value(item.pObject, item.bus_tag))
 			continue;
-		RCache.set_Element(item.pSE);
-		bus_hidden_depth_apply();
-		bus_leaf_render(item);
+		cmd_list.set_Element(item.pSE);
+		bus_hidden_depth_apply(cmd_list);
+		bus_leaf_render(cmd_list, item);
 	}
-	RCache.set_RT(rt, 0);
+	cmd_list.set_RT(rt, 0);
 }
 
 // the hidden leaves into the target the walk points at, over the bound hidden depth
 // a leaf that writes depth draws where it is nearest, one that does not keeps its own depth test
 template <typename Hidden>
-static void bus_hidden_redraw(Hidden& list)
+static void bus_hidden_redraw(CBackend& cmd_list, Hidden& list)
 {
 	for (auto& item : list)
 	{
@@ -699,15 +728,15 @@ static void bus_hidden_redraw(Hidden& list)
 		const u32 value = bus_mask_mesh_draws(pass) ? bus_mask_value(item.pObject, item.bus_tag) : 0;
 		if (!value)
 			continue;
-		RCache.set_Element(item.pSE);
+		cmd_list.set_Element(item.pSE);
 		bool moved = false;
 		if (bus_hidden_writes_depth(pass))
-			bus_mask_apply(value);
+			bus_mask_apply(cmd_list, value);
 		else
-			moved = bus_mask_apply_mesh(value, pass);
-		bus_leaf_render(item);
+			moved = bus_mask_apply_mesh(cmd_list, value, pass);
+		bus_leaf_render(cmd_list, item);
 		if (moved)
-			bus_mask_slot0_restore();
+			bus_mask_slot0_restore(cmd_list);
 	}
 }
 
@@ -762,51 +791,51 @@ void CDSGraphManager::r_dsgraph_render_bus_forward()
 	if (meshes || hidden || particles)
 	{
 		ID3DRenderTargetView* saved[4];
-		bus_mask_bind(saved);
-		ID3DDepthStencilView* zb = RCache.get_ZB();
+		bus_mask_bind(cmd_list, saved);
+		ID3DDepthStencilView* zb = cmd_list.get_ZB();
 		if (meshes || hidden)
 		{
-			bus_mask_pass_begin(bus_pass_tag, T->rt_bus_cover_mask->pRT, 0);
-			bus_forward_walk(bus_forward_packets, bus_forward_sorted, bus_hidden);
+			bus_mask_pass_begin(cmd_list, bus_pass_tag, T->rt_bus_cover_mask->pRT, 0);
+			bus_forward_walk(cmd_list, bus_forward_packets, bus_forward_sorted, bus_hidden);
 			if (hidden)
 			{
-				bus_hidden_depth_resolve(bus_hidden_rects);
-				bus_hidden_depth_pass(bus_hidden, T->rt_bus_cover_mask->pRT);
-				bus_hidden_redraw(bus_hidden);
-				RCache.set_ZB(zb);
+				bus_hidden_depth_resolve(cmd_list, bus_hidden_rects);
+				bus_hidden_depth_pass(cmd_list, bus_hidden, T->rt_bus_cover_mask->pRT);
+				bus_hidden_redraw(cmd_list, bus_hidden);
+				cmd_list.set_ZB(zb);
 			}
 			if (T->rt_bus_cover_object_id)
 			{
-				bus_mask_pass_begin(bus_pass_id, T->rt_bus_cover_object_id->pRT, 0);
-				bus_forward_walk(bus_forward_packets, bus_forward_sorted, bus_hidden);
+				bus_mask_pass_begin(cmd_list, bus_pass_id, T->rt_bus_cover_object_id->pRT, 0);
+				bus_forward_walk(cmd_list, bus_forward_packets, bus_forward_sorted, bus_hidden);
 				if (hidden)
 				{
-					RCache.set_ZB(T->rt_bus_hidden_depth->pZRT);
-					bus_hidden_redraw(bus_hidden);
-					RCache.set_ZB(zb);
+					cmd_list.set_ZB(T->rt_bus_hidden_depth->pZRT);
+					bus_hidden_redraw(cmd_list, bus_hidden);
+					cmd_list.set_ZB(zb);
 				}
 			}
 			if (bus_layer_bits && T->rt_bus_cover_layer)
 			{
-				bus_mask_pass_begin(bus_pass_layer, T->rt_bus_cover_layer->pRT, bus_layer_bits);
-				bus_forward_walk(bus_forward_packets, bus_forward_sorted, bus_hidden);
+				bus_mask_pass_begin(cmd_list, bus_pass_layer, T->rt_bus_cover_layer->pRT, bus_layer_bits);
+				bus_forward_walk(cmd_list, bus_forward_packets, bus_forward_sorted, bus_hidden);
 				// hidden leaves on the layer cover through walls, so their depth starts empty
 				if (hidden)
 				{
-					HW.pContext->ClearDepthStencilView(T->rt_bus_hidden_depth->pZRT, D3D_CLEAR_DEPTH, 1.f, 0);
-					bus_hidden_depth_pass(bus_hidden, T->rt_bus_cover_layer->pRT);
-					bus_hidden_redraw(bus_hidden);
+					HW.get_context(cmd_list.context_id)->ClearDepthStencilView(T->rt_bus_hidden_depth->pZRT, D3D_CLEAR_DEPTH, 1.f, 0);
+					bus_hidden_depth_pass(cmd_list, bus_hidden, T->rt_bus_cover_layer->pRT);
+					bus_hidden_redraw(cmd_list, bus_hidden);
 				}
-				RCache.set_ZB(zb);
+				cmd_list.set_ZB(zb);
 			}
 		}
 		// particles draw their tags into their own target alone, so the mask keeps the objects behind them
 		if (particles)
 		{
-			bus_mask_pass_begin(bus_pass_particle, T->rt_bus_particle_mask->pRT, 0);
-			bus_forward_walk(bus_forward_packets, bus_forward_sorted, bus_hidden);
+			bus_mask_pass_begin(cmd_list, bus_pass_particle, T->rt_bus_particle_mask->pRT, 0);
+			bus_forward_walk(cmd_list, bus_forward_packets, bus_forward_sorted, bus_hidden);
 		}
-		bus_mask_unbind(saved);
+		bus_mask_unbind(cmd_list, saved);
 	}
 	bus_hidden.clear();
 	bus_hidden_rects.clear();
@@ -908,11 +937,12 @@ static xr_vector<Fmatrix> bus_hud_xforms;
 void CDSGraphManager::r_dsgraph_render_hud()
 {
 	PROF_EVENT("r_dsgraph_render_hud", PROF_CAT(Rendering));
-	const bool mask = bus_mask_begin();
-	CHudInitializer initializer(true);
+	PIX_EVENT_CTX(cmd_list, dsgraph_render_hud);
+	const bool mask = bus_mask_begin(cmd_list);
+	CHudInitializer initializer(cmd_list, true);
 
 	// Rendering
-	RImplementation.rmNear();
+	RImplementation.rmNear(cmd_list);
 	if (mask) r_dsgraph_render_hud_mask(RGraph.mapHUD);
 	else r_dsgraph_render_graph_sorted(RGraph.mapHUD);
 	if (mask) r_dsgraph_render_hud_mask(RGraph.mapCustomFOV);
@@ -924,7 +954,7 @@ void CDSGraphManager::r_dsgraph_render_hud()
 		if (mask) r_dsgraph_render_hud_mask(RGraph.mapCamAttached);
 		else r_dsgraph_render_graph_sorted(RGraph.mapCamAttached);
 	}
-	RImplementation.rmNormal();
+	RImplementation.rmNormal(cmd_list);
 
 #if defined(USE_DX11) //  Redotix99: for 3D Shader Based Scopes 		
 	if (scope_3D_fake_enabled)
@@ -933,7 +963,7 @@ void CDSGraphManager::r_dsgraph_render_hud()
 		extern u32 g_scope3d_frame;
 		if (!RGraph.mapScopeHUD.empty() || !RGraph.mapScopeCamAttached.empty())
 			g_scope3d_frame = Device.dwFrame;
-		RCache.set_RT(RImplementation.Target->rt_ssfx_temp->pRT, 3); // Render scope_3D to any buffer
+		cmd_list.set_RT(RImplementation.Target->rt_ssfx_temp->pRT, 3); // Render scope_3D to any buffer
 
 		initializer.SetHudMode();
 		if (mask) r_dsgraph_render_hud_mask(RGraph.mapScopeHUD);
@@ -943,9 +973,9 @@ void CDSGraphManager::r_dsgraph_render_hud()
 		initializer.SetHudMode();
 
 		if (!RImplementation.o.ssfx_motionvectors)
-			RCache.set_RT(NULL, 3);
+			cmd_list.set_RT(NULL, 3);
 		else
-			RCache.set_RT(RImplementation.Target->rt_ssfx_motion_vectors->pRT, 3);
+			cmd_list.set_RT(RImplementation.Target->rt_ssfx_motion_vectors->pRT, 3);
 	}
 	RGraph.mapScopeHUD.clear();
 	RGraph.mapScopeCamAttached.clear();
@@ -966,33 +996,35 @@ void CDSGraphManager::r_dsgraph_render_hud_mask(R_dsgraph::mapDSGraphItems<float
 
 	PROF_EVENT("r_dsgraph_render_hud_mask", PROF_CAT(Rendering));
 	ID3DRenderTargetView* rt[4];
-	bus_mask_bind(rt);
+	bus_mask_bind(cmd_list, rt);
 	r_dsgraph_render_graph_sorted<float, false, true>(list, true);
-	bus_mask_unbind(rt);
+	bus_mask_unbind(cmd_list, rt);
 #endif
 }
 
 void CDSGraphManager::r_dsgraph_render_hud_ui()
 {
 	PROF_EVENT("r_dsgraph_render_hud_ui", PROF_CAT(Rendering));
-	CHudInitializer initializer(true);
+	PIX_EVENT_CTX(cmd_list, dsgraph_render_hud_ui);
+	CHudInitializer initializer(cmd_list, true);
 
-	RImplementation.rmNear();
+	RImplementation.rmNear(cmd_list);
 	g_hud->RenderActiveItemUI();
-	RImplementation.rmNormal();
+	RImplementation.rmNormal(cmd_list);
 }
 
 void CDSGraphManager::r_dsgraph_render_cam_ui()
 {
 	PROF_EVENT("r_dsgraph_render_cam_ui", PROF_CAT(Rendering));
+	PIX_EVENT_CTX(cmd_list, dsgraph_render_cam_ui);
 
 	// Change projection
-	CHudInitializer initializer(2);
+	CHudInitializer initializer(cmd_list, 2);
 	
 	// Rendering
-	RImplementation.rmNear();
+	RImplementation.rmNear(cmd_list);
 	g_hud->RenderCamAttachedUI();
-	RImplementation.rmNormal();
+	RImplementation.rmNormal(cmd_list);
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -1002,6 +1034,7 @@ void CDSGraphManager::r_dsgraph_render_sorted(bool render_hud)
 	r_dsgraph_render_ui();
 	{
 		PROF_EVENT("r_dsgraph_render_sorted", PROF_CAT(Rendering));
+		PIX_EVENT_CTX(render_backend(), dsgraph_render_sorted);
 		// Rendering
 		r_dsgraph_render_graph_sorted(RGraph.mapStaticSorted.Sorted, true);
 		r_dsgraph_render_graph_sorted(RGraph.mapDynamicSorted.Sorted, true);
@@ -1027,29 +1060,32 @@ void CDSGraphManager::r_dsgraph_capture_hud()
 // strict-sorted render
 void CDSGraphManager::r_dsgraph_render_ScopeSorted()  //  Redotix99: for 3D Shader Based Scopes 	
 {
+	PIX_EVENT_CTX(cmd_list, dsgraph_render_scope_sorted);
+
 	// Change projection
-	CHudInitializer initializer(true);
+	CHudInitializer initializer(cmd_list, true);
 
 	// Rendering
-	RImplementation.rmNear();
+	RImplementation.rmNear(cmd_list);
 	r_dsgraph_render_graph_sorted(RGraph.mapScopeHUDSorted, true);
 	initializer.SetCamMode();
 	r_dsgraph_render_graph_sorted(RGraph.mapScopeCamAttachedSorted, true);
-	RImplementation.rmNormal();
+	RImplementation.rmNormal(cmd_list);
 }
 
 void CDSGraphManager::r_dsgraph_render_ScopeSorted_fix(int phase)  //  Redotix99: for 3D Shader Based Scopes
 {
     // Change projection
-    CHudInitializer initializer(true);
+    if (RGraph.mapScopeHUDFix.empty())
+        return;
+
+    CHudInitializer initializer(cmd_list, true);
 
     // Rendering
-    RImplementation.rmNear();
+    RImplementation.rmNear(cmd_list);
 
 
     //r_dsgraph_render_graph_sorted(RGraph.mapScopeHUDSorted, false);
-    if (RGraph.mapScopeHUDFix.empty())
-        return;
 
     std::sort(RGraph.mapScopeHUDFix.begin(), RGraph.mapScopeHUDFix.end());
 
@@ -1063,46 +1099,50 @@ void CDSGraphManager::r_dsgraph_render_ScopeSorted_fix(int phase)  //  Redotix99
 
         if (phase == 0)
         {
-            RCache.set_Shader(RImplementation.Target->s_ssfx_3dss_mask);
+            cmd_list.set_Shader(RImplementation.Target->s_ssfx_3dss_mask);
         }
         else
         {
-            RCache.set_Shader(RImplementation.Target->s_ssfx_3dss_edge);
+            cmd_list.set_Shader(RImplementation.Target->s_ssfx_3dss_edge);
             V->vis.box.getcenter(center_pos);
             scale = 1.1;
         }
 
-        RCache.set_c("m_center", center_pos.x, center_pos.y, center_pos.z, scale);
+        cmd_list.set_c("m_center", center_pos.x, center_pos.y, center_pos.z, scale);
 
-        RCache.set_xform_world(*item.pMatrix);
-        RImplementation.apply_object(item.pObject);
-        RImplementation.apply_lmaterial();
+        cmd_list.set_xform_world(*item.pMatrix);
+        RImplementation.apply_object(cmd_list, item.pObject);
+        cmd_list.apply_lmaterial();
 
-        V->Render(calcLOD(item.ssa, V->vis.sphere.R));
+        V->Render(cmd_list, calcLOD(item.ssa, V->vis.sphere.R), i_phase);
     }
 
 
 
-    RCache.set_xform_world(Fidentity);
+    cmd_list.set_xform_world(Fidentity);
 
 
-    RImplementation.rmNormal();
+    RImplementation.rmNormal(cmd_list);
 }
 #endif
 
 void CDSGraphManager::r_dsgraph_render_sorted_hud()
 {
+	CBackend& commands = render_backend();
 	PROF_EVENT("r_dsgraph_render_sorted_hud", PROF_CAT(Rendering));
+	PIX_EVENT_CTX(commands, dsgraph_render_sorted_hud);
 #if	RENDER==R_R4
-	HW.pContext->CopyResource(RImplementation.Target->rt_Accumulator->pSurface, RImplementation.Target->rt_Generic_0->pSurface);
+	// Glass on camera attachments reads this copy, and only HDR10 gives both targets one format
+	if (RImplementation.o.dx11_hdr10)
+		HW.get_context(CHW::IMM_CTX_ID)->CopyResource(RImplementation.Target->rt_Accumulator->pSurface, RImplementation.Target->rt_Generic_0->pSurface);
 #endif
-	CHudInitializer initializer(true);
+	CHudInitializer initializer(commands, true);
 
-	RImplementation.rmNear();
+	RImplementation.rmNear(commands);
 	r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Sorted, true);
 	initializer.SetCamMode();
 	r_dsgraph_render_graph_sorted(RGraph.mapCamAttachedSorted.Sorted, true);
-	RImplementation.rmNormal();
+	RImplementation.rmNormal(commands);
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -1110,21 +1150,22 @@ void CDSGraphManager::r_dsgraph_render_sorted_hud()
 void CDSGraphManager::r_dsgraph_render_emissive(bool clear, bool renderHUD)
 {
 	PROF_EVENT("r_dsgraph_render_emissive", PROF_CAT(Rendering));
+	PIX_EVENT_CTX(cmd_list, dsgraph_render_emissive);
 #if	RENDER!=R_R1
 	r_dsgraph_render_graph_sorted(RGraph.mapStaticSorted.Emissive, clear);
 	r_dsgraph_render_graph_sorted(RGraph.mapDynamicSorted.Emissive, clear);
 	r_dsgraph_render_graph_sorted(RGraph.mapCustomFOVSorted.Emissive, clear);
 	
 	//	HACK: Calculate this only once
-	CHudInitializer initializer(true);
+	CHudInitializer initializer(cmd_list, true);
 
-	RImplementation.rmNear();
+	RImplementation.rmNear(cmd_list);
 	r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Emissive, clear);
 	
 	if (renderHUD)
 		r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Sorted, false);
 
-	RImplementation.rmNormal();
+	RImplementation.rmNormal(cmd_list);
 #endif
 }
 
@@ -1132,25 +1173,26 @@ void CDSGraphManager::r_dsgraph_render_water_ssr()
 {
 #ifdef USE_DX11
 	PROF_EVENT("r_dsgraph_render_water_ssr", PROF_CAT(Rendering));
+	PIX_EVENT_CTX(cmd_list, dsgraph_render_water_ssr);
 	std::sort(RGraph.mapWater.begin(), RGraph.mapWater.end());
 	for (auto& N : RGraph.mapWater)
 	{
 		dxRender_Visual* V = N.pVisual;
 		VERIFY(V);
 
-		RCache.set_Shader(RImplementation.Target->s_ssfx_water_ssr);
+		cmd_list.set_Shader(RImplementation.Target->s_ssfx_water_ssr);
 
-		RCache.set_xform_world(*N.pMatrix);
-		RImplementation.apply_object(N.pObject);
-		RImplementation.apply_lmaterial();
+		cmd_list.set_xform_world(*N.pMatrix);
+		RImplementation.apply_object(cmd_list, N.pObject);
+		cmd_list.apply_lmaterial();
 
-		RCache.set_c("cam_pos", RImplementation.Target->Position_previous.x, RImplementation.Target->Position_previous.y, RImplementation.Target->Position_previous.z, 0.0f);
+		cmd_list.set_c("cam_pos", RImplementation.Target->Position_previous.x, RImplementation.Target->Position_previous.y, RImplementation.Target->Position_previous.z, 0.0f);
 
 		// Previous matrix data
-		RCache.set_c("m_current", RImplementation.Target->Matrix_current);
-		RCache.set_c("m_previous", RImplementation.Target->Matrix_previous);
+		cmd_list.set_c("m_current", RImplementation.Target->Matrix_current);
+		cmd_list.set_c("m_previous", RImplementation.Target->Matrix_previous);
 
-		V->Render(calcLOD(N.ssa, V->vis.sphere.R));
+		V->Render(cmd_list, calcLOD(N.ssa, V->vis.sphere.R), i_phase);
 	}
 #endif
 }
@@ -1158,6 +1200,7 @@ void CDSGraphManager::r_dsgraph_render_water_ssr()
 void CDSGraphManager::r_dsgraph_render_water()
 {
 	PROF_EVENT("r_dsgraph_render_water_ssr", PROF_CAT(Rendering));
+	PIX_EVENT_CTX(cmd_list, dsgraph_render_water);
 
     if (RGraph.mapWater.empty())
         return;
@@ -1172,22 +1215,22 @@ void CDSGraphManager::r_dsgraph_render_water()
         if (RImplementation.o.ssfx_water || RImplementation.o.ssfx_ice)
         {
             if (!RImplementation.o.ssfx_ice)
-                RCache.set_Shader(RImplementation.Target->s_ssfx_water);
+                cmd_list.set_Shader(RImplementation.Target->s_ssfx_water);
             else
-                RCache.set_Shader(RImplementation.Target->s_ssfx_ice);
+                cmd_list.set_Shader(RImplementation.Target->s_ssfx_ice);
         }
 #endif
 
-		RCache.set_xform_world(*N.pMatrix);
-		RImplementation.apply_object(N.pObject);
-		RImplementation.apply_lmaterial();
+		cmd_list.set_xform_world(*N.pMatrix);
+		RImplementation.apply_object(cmd_list, N.pObject);
+		cmd_list.apply_lmaterial();
 
 		// Wind settings
 		float WindDir = g_pGamePersistent->Environment().CurrentEnv->wind_direction;
 		float WindVel = g_pGamePersistent->Environment().CurrentEnv->wind_velocity;
-		RCache.set_c("wind_setup", WindDir, WindVel, 0, 0);
+		cmd_list.set_c("wind_setup", WindDir, WindVel, 0, 0);
 
-		V->Render(calcLOD(N.ssa, V->vis.sphere.R));
+		V->Render(cmd_list, calcLOD(N.ssa, V->vis.sphere.R), i_phase);
 	}
 	RGraph.mapWater.clear();
 }
@@ -1199,12 +1242,13 @@ void CDSGraphManager::r_dsgraph_render_hudfull()
 
     PROF_EVENT("r_dsgraph_render_hud_fullres");
 
-    CHudInitializer initializer(true);
-
-    RImplementation.rmNear();
-
     if (RGraph.HUDMask.empty())
         return;
+
+    CHudInitializer initializer(cmd_list, true);
+
+    RImplementation.rmNear(cmd_list);
+
 
     std::sort(RGraph.HUDMask.begin(), RGraph.HUDMask.end());
 
@@ -1216,19 +1260,19 @@ void CDSGraphManager::r_dsgraph_render_hudfull()
         if (V->shader->E[0]._get()->flags.iScopeLense == 1)
             continue;
 
-        RCache.set_Element(item.pSE);
+        cmd_list.set_Element(item.pSE);
 
         // We don't want jitter here
-        RCache.set_c("ssfx_jitter", 0, 0, 0, 0);
+        cmd_list.set_c("ssfx_jitter", 0, 0, 0, 0);
 
-        RCache.set_xform_world(*item.pMatrix);
+        cmd_list.set_xform_world(*item.pMatrix);
 
-        V->Render(calcLOD(item.ssa, V->vis.sphere.R));
+        V->Render(cmd_list, calcLOD(item.ssa, V->vis.sphere.R), i_phase);
 
     }
     RGraph.HUDMask.clear();
 
-    RImplementation.rmNormal();
+    RImplementation.rmNormal(cmd_list);
 
 #endif
 }
@@ -1239,12 +1283,13 @@ void CDSGraphManager::r_dsgraph_render_afterupscaling()
 
     PROF_EVENT("r_dsgraph_render_afterupscaling");
 
-    CHudInitializer initializer(true);
-
-    RImplementation.rmNear();
-
     if (RGraph.afterUpscaling.empty())
         return;
+
+    CHudInitializer initializer(cmd_list, true);
+
+    RImplementation.rmNear(cmd_list);
+
 
     std::sort(RGraph.afterUpscaling.begin(), RGraph.afterUpscaling.end());
 
@@ -1253,19 +1298,19 @@ void CDSGraphManager::r_dsgraph_render_afterupscaling()
         dxRender_Visual* V = item.pVisual;
         VERIFY(V && V->shader._get());
 
-        RCache.set_Element(item.pSE);
+        cmd_list.set_Element(item.pSE);
 
         // We don't want jitter here
-        RCache.set_c("ssfx_jitter", 0, 0, 0, 0);
+        cmd_list.set_c("ssfx_jitter", 0, 0, 0, 0);
 
-        RCache.set_xform_world(*item.pMatrix);
+        cmd_list.set_xform_world(*item.pMatrix);
 
-        V->Render(calcLOD(item.ssa, V->vis.sphere.R));
+        V->Render(cmd_list, calcLOD(item.ssa, V->vis.sphere.R), i_phase);
 
     }
     RGraph.afterUpscaling.clear();
 
-    RImplementation.rmNormal();
+    RImplementation.rmNormal(cmd_list);
 
 #endif
 }
@@ -1275,16 +1320,17 @@ void CDSGraphManager::r_dsgraph_render_afterupscaling()
 void CDSGraphManager::r_dsgraph_render_wmarks()
 {
 	PROF_EVENT("r_dsgraph_render_wmarks", PROF_CAT(Rendering));
+	PIX_EVENT_CTX(cmd_list, dsgraph_render_wmarks);
 #if	RENDER!=R_R1
 	// Rendering
 	r_dsgraph_render_graph_sorted(RGraph.mapStaticSorted.Wmark);
 	r_dsgraph_render_graph_sorted(RGraph.mapDynamicSorted.Wmark);
 	//	HACK: Calculate this only once
-	CHudInitializer initalizer(true);
+	CHudInitializer initializer(cmd_list, true);
 
-	RImplementation.rmNear();
+	RImplementation.rmNear(cmd_list);
 	r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Wmark);
-	RImplementation.rmNormal();
+	RImplementation.rmNormal(cmd_list);
 #endif
 }
 
@@ -1293,16 +1339,17 @@ void CDSGraphManager::r_dsgraph_render_wmarks()
 void CDSGraphManager::r_dsgraph_render_distort()
 {
 	PROF_EVENT("r_dsgraph_render_distort", PROF_CAT(Rendering));
+	PIX_EVENT_CTX(cmd_list, dsgraph_render_distort);
 	// Rendering
 	r_dsgraph_render_graph_sorted(RGraph.mapStaticSorted.Distort, true);
 	r_dsgraph_render_graph_sorted(RGraph.mapDynamicSorted.Distort, true);
 	r_dsgraph_render_graph_sorted(RGraph.mapCustomFOVSorted.Distort, true);
 	//	HACK: Calculate this only once
-	CHudInitializer initalizer(true);
+	CHudInitializer initializer(cmd_list, true);
 
-	RImplementation.rmNear();
+	RImplementation.rmNear(cmd_list);
 	r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Distort);
-	RImplementation.rmNormal();
+	RImplementation.rmNormal(cmd_list);
 }
 
 #include"LightTrack.h"
@@ -1407,7 +1454,7 @@ void CDSGraphManager::r_dsgraph_capture_lights()
 	});
 #endif
 
-	for (ISpatialShared spatial : lstLights)
+	for (const ISpatialShared& spatial : lstLights)
 	{
 		if (0 == spatial) continue;
 		if (R4FullDetailRejectSpatial(spatial.get(), i_mask[CDSGraphManager::fl_normal])) continue;
@@ -1454,7 +1501,7 @@ static bool bus_layer_holder(ISpatial* spatial)
 	return renderable && ((renderable->renderable.bus_mask & CDSGraphManager::bus_layer_bits) || ShaderBus::layer_root(renderable));
 }
 
-void CDSGraphManager::r_dsgraph_capture_dynamic(CObject* O)
+void CDSGraphManager::r_dsgraph_capture_dynamic(CObject* O, xr_vector<ISpatialShared>* candidates)
 {
 	PROF_EVENT("r_dsgraph_capture_dynamic", PROF_CAT(Visibility))
 	const bool dbg_enabled = PortalTraverseDbg_Enabled();
@@ -1465,17 +1512,16 @@ void CDSGraphManager::r_dsgraph_capture_dynamic(CObject* O)
 	{
 		if (psDeviceFlags.test(rsDrawDynamic))
 		{
-			// Traverse object database (unless r_dsgraph_prefetch_dynamic did)
-			if (m_dynamic_prefetched)
+			// A prepared empty result is a valid query, too (r2_mt_light_queries); r_dsgraph_prefetch_dynamic's too
+			if (candidates)
+			{
+				lstRenderables.swap(*candidates);
+				m_dynamic_prefetched = false;
+			}
+			else if (m_dynamic_prefetched)
 				m_dynamic_prefetched = false;
 			else
-				g_SpatialSpace->q_frustum
-				(
-					lstRenderables,
-					ISpatial_DB::O_ORDERED,
-					i_doptions,
-					i_frustum
-				);
+				g_SpatialSpace->q_frustum(lstRenderables, ISpatial_DB::O_ORDERED, i_doptions, i_frustum);
 			if (dbg)
 			{
 				const u32 spatial_count = u32(lstRenderables.size());
@@ -1627,7 +1673,7 @@ void CDSGraphManager::r_dsgraph_capture_dynamic(CObject* O)
 						if (i_mask[CDSGraphManager::fl_normal] && bind)
 							set_Object(renderable);
 
-						renderable->renderable_Render(dcast_IPortalTraverser());
+						renderable->renderable_Render_safed(dcast_IPortalTraverser());
 						if (dbg)
 						{
 							++dbg->dynamic_rendered;
@@ -1652,6 +1698,39 @@ void CDSGraphManager::r_dsgraph_capture_dynamic(CObject* O)
 	}
 }
 
+void CDSGraphManager::r_dsgraph_capture_main(bool overlap)
+{
+	PROF_EVENT("r_dsgraph_capture_main")
+
+	// Traverse has finished. Both paths only read the sector frustums. Portal
+	// diagnostics share a counter block, so keep that capture sequential.
+	const bool split = overlap && i_start && psDeviceFlags.test(rsDrawStatic) &&
+		psDeviceFlags.test(rsDrawDynamic) && !PortalTraverseDbg_Enabled();
+	PROF_TAG("Main visibility split", u32(split));
+	if (split)
+	{
+		// Static owns m_static_seen, static queues, LODs and water. Only the
+		// dynamic path changes object bindings or calls renderables.
+		xr_task_group dynamic_task;
+		dynamic_task.run([this, caller = GetCurrentThreadId()]
+		{
+			if (caller != GetCurrentThreadId()) { PROF_THREAD("X-Ray PPL Thread") }
+			r_dsgraph_capture_dynamic();
+		});
+		r_dsgraph_capture_static();
+
+		PROF_EVENT("Main visibility: join dynamic", PROF_CAT(Visibility));
+		dynamic_task.wait();
+	}
+	else
+	{
+		r_dsgraph_capture_static();
+		r_dsgraph_capture_dynamic();
+	}
+
+	r_dsgraph_capture_hud();
+}
+
 void CDSGraphManager::r_dsgraph_capture(bool lights, bool dynamic, CObject* O)
 {
 	PROF_EVENT("r_dsgraph_capture", PROF_CAT(Visibility))
@@ -1666,13 +1745,14 @@ void CDSGraphManager::r_dsgraph_capture(bool lights, bool dynamic, CObject* O)
 
 void CDSGraphManager::r_dsgraph_render_ui_3d()
 {
-    const Fmatrix saved_world = RCache.get_xform_world();
-    const Fmatrix saved_view = RCache.get_xform_view();
-    const Fmatrix saved_project = RCache.get_xform_project();
-    const Fmatrix saved_full = Device.mFullTransform;
-    Device.mFullTransform = Device.mFullTransform3DIcons;
-    RCache.set_xform_view(Device.mView);
-    RCache.set_xform_project(Device.mProject3DIcons);
+    // This graph only queues icons; all UI draws share the render thread's
+    // backend and state cache, not the standalone graph's command list.
+    CBackend& render_backend = RCache;
+    const Fmatrix saved_world = render_backend.get_xform_world();
+    const Fmatrix saved_view = render_backend.get_xform_view();
+    const Fmatrix saved_project = render_backend.get_xform_project();
+    render_backend.set_xform_view(Device.mView);
+    render_backend.set_xform_project(Device.mProject3DIcons);
     auto render_icons = [&](auto& graph, bool material_shader = false)
     {
         std::sort(graph.begin(), graph.end());
@@ -1683,22 +1763,22 @@ void CDSGraphManager::r_dsgraph_render_ui_3d()
             if (material_shader)
             {
                 // DX11 sorted icons use main's selected mesh material and distance-based LOD.
-                RCache.set_Element(item.pSE);
-                RCache.set_xform_world(*item.pMatrix);
-                RImplementation.apply_object(item.pObject);
-                RImplementation.apply_lmaterial();
-                visual->Render(calcLOD(item.sortKey, visual->vis.sphere.R));
+                render_backend.set_Element(item.pSE);
+                render_backend.set_xform_world(*item.pMatrix);
+                RImplementation.apply_object(render_backend, item.pObject);
+                render_backend.apply_lmaterial();
+                visual->Render(render_backend, calcLOD(item.sortKey, visual->vis.sphere.R), i_phase);
                 continue;
             }
             R_ASSERT(visual->skinning >= -1 && visual->skinning <= 4);
-            RCache.set_Shader(RImplementation.Target->s_ui_icons[visual->skinning + 1]);
-            RCache.set_Textures(visual->shader->E[0]->passes[0]->T);
-            RCache.set_xform_world(*item.pMatrix);
+            render_backend.set_Shader(RImplementation.Target->s_ui_icons[visual->skinning + 1]);
+            render_backend.set_Textures(visual->shader->E[0]->passes[0]->T);
+            render_backend.set_xform_world(*item.pMatrix);
 #if RENDER == R_R4
-            RImplementation.apply_object(nullptr);
-            RImplementation.apply_lmaterial();
+            RImplementation.apply_object(render_backend, nullptr);
+            render_backend.apply_lmaterial();
 #endif
-            visual->Render(0.f);
+            visual->Render(render_backend, 0.f, i_phase);
         }
         graph.clear();
     };
@@ -1712,20 +1792,22 @@ void CDSGraphManager::r_dsgraph_render_ui_3d()
     render_icons(RGraph.mapUI3DSorted);
 #endif
     owned_transforms.clear();
-    Device.mFullTransform = saved_full;
-    RCache.set_xform_world(saved_world);
-    RCache.set_xform_view(saved_view);
-    RCache.set_xform_project(saved_project);
+    render_backend.set_xform_world(saved_world);
+    render_backend.set_xform_view(saved_view);
+    render_backend.set_xform_project(saved_project);
 }
 
 void CDSGraphManager::r_dsgraph_render_ui()
 {
-	// Capture may run on workers; UI drawing touches RCache and runs here on the render thread.
+	// Capture may run on workers; UI drawing touches cmd_list and runs here on the render thread.
 	for (IRenderable* object : renderable_ui)
 		object->renderable_RenderUI();
 	renderable_ui.clear();
 }
 
+#if RENDER == R_R4
+template void CDSGraphManager::render_queue_range<false>(CBackend&, const RenderPacket*, u32, u32, bool);
+#endif
 template void CDSGraphManager::r_dsgraph_render_graph<false>(RenderQueueArray&, u32, bool, bool);
 #if defined(USE_DX10) || defined(USE_DX11)
 template void CDSGraphManager::r_dsgraph_render_graph<true>(RenderQueueArray&, u32, bool, bool);

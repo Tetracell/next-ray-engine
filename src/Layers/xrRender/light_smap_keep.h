@@ -30,6 +30,8 @@ namespace light_smap_keep
 	extern int ps_keep_grass;
 	extern int ps_keep_dynamic;
 	void start_stats(float seconds);
+	// The MT atlas plan: true when the render thread draws this lamp's map (no worker static job for it)
+	bool wanted(light* L);
 	// The light is being destroyed
 	void forget(light* L);
 	// The renderer is being destroyed

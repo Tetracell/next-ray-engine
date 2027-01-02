@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "../xrRender/shader_patches.h"
 #include "r4.h"
+#include "TextureBudget.h"
 #include "../xrRender/fbasicvisual.h"
 #include "../../xrEngine/xr_object.h"
 #include "../../xrEngine/CustomHUD.h"
@@ -34,6 +35,8 @@
 #include "sl_reflex.h"
 
 CRender RImplementation;
+LPCSTR c_lmaterial = "L_material";
+LPCSTR c_sbase = "s_base";
 
 //////////////////////////////////////////////////////////////////////////
 class CGlow : public IRender_Glow
@@ -94,10 +97,10 @@ bool CRender::is_sun()
 
 float r_dtex_range = 50.f;
 //////////////////////////////////////////////////////////////////////////
-ShaderElement* CRender::rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq)
+ShaderElement* CRender::rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq, u32 phase)
 {
 	int id = SE_R2_SHADOW;
-	if (CRender::PHASE_NORMAL == RImplementation.phase)
+	if (CRender::PHASE_NORMAL == phase)
 	{
 		id = ((_sqrt(cdist_sq) - pVisual->vis.sphere.R) < r_dtex_range) ? SE_R2_NORMAL_HQ : SE_R2_NORMAL_LQ;
 	}
@@ -105,10 +108,10 @@ ShaderElement* CRender::rimp_select_sh_dynamic(dxRender_Visual* pVisual, float c
 }
 
 //////////////////////////////////////////////////////////////////////////
-ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq)
+ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq, u32 phase)
 {
 	int id = SE_R2_SHADOW;
-	if (CRender::PHASE_NORMAL == RImplementation.phase)
+	if (CRender::PHASE_NORMAL == phase)
 	{
 		if (pVisual->shader->E[0]->flags.isLandscape)
 		{
@@ -129,94 +132,105 @@ ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cd
 
 static class cl_parallax : public R_constant_setup
 {
-	virtual void setup(R_constant* C)
+	virtual void setup(CBackend& cmd_list, R_constant* C)
 	{
 		float h = ps_r2_df_parallax_h;
-		RCache.set_c(C, h, -h / 2.f, 1.f / r_dtex_range, 1.f / r_dtex_range);
+		cmd_list.set_c(C, h, -h / 2.f, 1.f / r_dtex_range, 1.f / r_dtex_range);
 	}
 } binder_parallax;
 
 static class cl_LOD : public R_constant_setup
 {
-	virtual void setup(R_constant* C)
+	bool early_local() const override { return true; }
+	virtual void setup(CBackend& cmd_list, R_constant* C)
 	{
-		RCache.LOD.set_LOD(C);
+		cmd_list.LOD.set_LOD(C);
 	}
 } binder_LOD;
 
 static class cl_pos_decompress_params : public R_constant_setup
 {
-	virtual void setup(R_constant* C)
+	virtual void setup(CBackend& cmd_list, R_constant* C)
 	{
 		float VertTan = -1.0f * tanf(deg2rad(Device.fFOV / 2.0f));
 		float HorzTan = - VertTan / Device.fASPECT;
 
-		RCache.set_c(C, HorzTan, VertTan, (2.0f * HorzTan) / (float)Device.dwWidth,
+		cmd_list.set_c(C, HorzTan, VertTan, (2.0f * HorzTan) / (float)Device.dwWidth,
 		             (2.0f * VertTan) / (float)Device.dwHeight);
 	}
 } binder_pos_decompress_params;
 
 static class cl_pos_decompress_params2 : public R_constant_setup
 {
-	virtual void setup(R_constant* C)
+	virtual void setup(CBackend& cmd_list, R_constant* C)
 	{
-		RCache.set_c(C, (float)Device.dwWidth, (float)Device.dwHeight, 1.0f / (float)Device.dwWidth,
+		cmd_list.set_c(C, (float)Device.dwWidth, (float)Device.dwHeight, 1.0f / (float)Device.dwWidth,
 		             1.0f / (float)Device.dwHeight);
 	}
 } binder_pos_decompress_params2;
 
 static class cl_water_intensity : public R_constant_setup
 {
-	virtual void setup(R_constant* C)
+	virtual void setup(CBackend& cmd_list, R_constant* C)
 	{
 		CEnvDescriptor& E = *g_pGamePersistent->Environment().CurrentEnv;
 		float fValue = E.m_fWaterIntensity;
-		RCache.set_c(C, fValue, fValue, fValue, 0);
+		cmd_list.set_c(C, fValue, fValue, fValue, 0);
 	}
 } binder_water_intensity;
 
 #ifdef TREE_WIND_EFFECT
 static class cl_tree_amplitude_intensity : public R_constant_setup
 {
-	virtual void setup(R_constant* C)
+	virtual void setup(CBackend& cmd_list, R_constant* C)
 	{
 		CEnvDescriptor& E = *g_pGamePersistent->Environment().CurrentEnv;
 		float fValue = E.m_fTreeAmplitudeIntensity;
-		RCache.set_c(C, fValue, fValue, fValue, 0);
+		cmd_list.set_c(C, fValue, fValue, fValue, 0);
 	}
 } binder_tree_amplitude_intensity;
 #endif
 
 static class cl_sun_shafts_intensity : public R_constant_setup
 {
-	virtual void setup(R_constant* C)
+	virtual void setup(CBackend& cmd_list, R_constant* C)
 	{
 		CEnvDescriptor& E = *g_pGamePersistent->Environment().CurrentEnv;
 		float fValue = E.m_fSunShaftsIntensity;
-		RCache.set_c(C, fValue, fValue, fValue, 0);
+		cmd_list.set_c(C, fValue, fValue, fValue, 0);
 	}
 } binder_sun_shafts_intensity;
 
 static class cl_alpha_ref : public R_constant_setup
 {
-	virtual void setup(R_constant* C)
+	bool early_local() const override { return true; }
+	virtual void setup(CBackend& cmd_list, R_constant* C)
 	{
-		StateManager.BindAlphaRef(C);
+		cmd_list.StateManager.BindAlphaRef(C);
 	}
 } binder_alpha_ref;
 
 static class cl_meatchunks_stuff : public R_constant_setup
 {
-    virtual void setup(R_constant* C)
+    virtual void setup(CBackend& cmd_list, R_constant* C)
     {
         CEnvDescriptor& E = *g_pGamePersistent->Environment().CurrentEnv;
         float fValue1 = E.m_fHemiVibrance;
 		float fValue2 = E.m_fHemiContrast;
 		float fValue3 = E.m_fWetSurfaces;
 
-        RCache.set_c(C, fValue1, fValue2, fValue3, 0);
+        cmd_list.set_c(C, fValue1, fValue2, fValue3, 0);
     }
 } binder_meatchunks_stuff;
+
+const Fvector4* CRender::StaticFrame::renderer_value(const R_constant_setup* setup) const
+{
+	if (setup == &binder_parallax) return &parallax;
+	if (setup == &binder_pos_decompress_params) return &decompress;
+	if (setup == &binder_pos_decompress_params2) return &screen;
+	if (setup == &binder_meatchunks_stuff) return &hmodel;
+	return nullptr;
+}
 
 
 extern ENGINE_API BOOL r2_sun_static;
@@ -225,6 +239,11 @@ extern ENGINE_API BOOL r2_advanced_pp; //	advanced post process and effects
 // Just two static storage
 void CRender::create()
 {
+	if (TextureBudget::Enabled())
+		TextureBudget::LogStats(0);
+	if (Core.ParamsData.test(ECoreParams::r4_stream_sky))
+		Msg("* [R4] Sky streaming enabled");
+
 	Device.seqFrame.Add(this,REG_PRIORITY_HIGH + 0x12345678);
 
 	Engine.External.SetSkinningMode();
@@ -236,6 +255,7 @@ void CRender::create()
 
 	// hardware
 	o.smapsize = 2048;
+	o.support_rt_arrays = true;
 	o.mrt = (HW.Caps.raster.dwMRT_count >= 3);
 	o.mrtmixdepth = (HW.Caps.raster.b_MRT_mixdepth);
 
@@ -389,7 +409,8 @@ void CRender::create()
 
 	// options
 	o.bug = Core.ParamsData.test(ECoreParams::bug);
-	o.sunfilter = Core.ParamsData.test(ECoreParams::sunfilter);
+	// The sun shaders of this renderer have no filtered variant that links
+	o.sunfilter = false;
 	o.sunstatic = r2_sun_static;
 	o.advancedpp = r2_advanced_pp;
 	o.volumetricfog = ps_r2_ls_flags.test(R3FLAG_VOLUMETRIC_SMOKE);
@@ -525,7 +546,7 @@ void CRender::create()
         o.ssfx_glass = FS.exist(fn, "$game_shaders$", "r3\\ssfx_glass", ".ps") ? 1 : 0;
     }
 
-    Msg("- Supports SSS UPDATE 24 - MT [ Release ]");
+    Msg("- Supports SSS UPDATE 24 Hotfix1 - MT [ Release ]");
 	Msg("- SSS CORE INSTALLED %i", o.ssfx_core);
 	Msg("- SSS HUD SHADER INSTALLED %i", o.ssfx_hud_raindrops);
 	Msg("- SSS MOTION VECTORS SHADER INSTALLED %i", o.ssfx_motionvectors);
@@ -551,7 +572,7 @@ void CRender::create()
         Device.HaltonJittering[iter].x = (Halton_Seq(iter + 1, 2) - 0.5f);
         Device.HaltonJittering[iter].y = (Halton_Seq(iter + 1, 3) - 0.5f);
     }
-    
+
     if (o.ssfx_core && o.dx10_msaa == 0)
     {
         g_SLWrapper.SL_Init();
@@ -589,9 +610,6 @@ void CRender::create()
 	RM->RegisterConstantSetup("triLOD", &binder_LOD);
 	RM->RegisterConstantSetup("hmodel_stuff", &binder_meatchunks_stuff);
 
-	c_lmaterial = "L_material";
-	c_sbase = "s_base";
-
 	m_bMakeAsyncSS = false;
 
 	Target = xr_new<CRenderTarget>(); // Main target
@@ -600,9 +618,20 @@ void CRender::create()
 	PSLibrary.OnCreate();
 	HWOCC.occq_create(occq_size);
 
-	rmNormal();
+	rmNormal(RCache);
 
-	GMBase.initialize();
+	DSGraphPool.initialize();
+	DSGraphPool.on_device_create(false);
+	DSGraphPool.setup_states(false);
+	detail_cmd_list.context_id = RenderContext::DetailContext;
+	detail_cmd_list.OnDeviceCreate();
+	for (u32 i = 0; i < RenderContext::SceneStaticCount; ++i)
+	{
+		scene_static_cmd_lists[i].context_id = RenderContext::SceneStaticFirst + i;
+		scene_static_cmd_lists[i].OnDeviceCreate();
+	}
+	scene_dynamic_cmd_list.context_id = RenderContext::SceneDynamic;
+	scene_dynamic_cmd_list.OnDeviceCreate();
 	FluidManager.Initialize(70, 70, 70);
 	//	FluidManager.Initialize( 100, 100, 100 );
 	FluidManager.SetScreenSize(Device.dwWidth, Device.dwHeight);
@@ -616,8 +645,6 @@ void CRender::create()
 
 namespace hiz { void destroy(); }
 
-namespace tex_streaming { void update(); void clear(); } // dx10SH_Texture.cpp
-
 namespace shader_warmup { void stop(); }
 namespace shader_precompile { void stop(); }
 extern void tree_instancing_reset();
@@ -627,12 +654,18 @@ void CRender::destroy()
 	tree_instancing_reset();
 	shader_warmup::stop(); // before the device goes
 	shader_precompile::stop();
-	tex_streaming::clear();
 	hiz::destroy();
 	light_smap_keep::destroy();
 	m_bMakeAsyncSS = false;
 	FluidManager.Destroy();
-	GMBase.destroy();
+	discard_calculations();
+	GMUI3D.clear();
+	scene_dynamic_cmd_list.OnDeviceDestroy();
+	for (auto& commands : scene_static_cmd_lists)
+		commands.OnDeviceDestroy();
+	detail_cmd_list.OnDeviceDestroy();
+	DSGraphPool.on_device_destroy();
+	DSGraphPool.destroy();
 
 	HWOCC.occq_destroy();
 	xr_delete(Models);
@@ -650,15 +683,18 @@ void CRender::destroy()
 void CRender::reset_begin()
 {
 	tree_instancing_reset();
-    //AVO: let's reload details while changed details options on vid_restart
-    if (b_loaded && ((dm_current_size != dm_size) || (ps_r__Detail_density != ps_current_detail_density) || (
-        ps_r__Detail_height != ps_current_detail_height)))
-    {
-        Details->Unload();
-        xr_delete(Details);
-    }
-    //-AVO
+	discard_calculations();
+	GMUI3D.clear();
+	dxRenderDeviceRender::Instance().Resources->reset_begin();
 
+	//AVO: let's reload details while changed details options on vid_restart
+	if (b_loaded && ((dm_current_size != dm_size) || (ps_r__Detail_density != ps_current_detail_density) || (
+		ps_r__Detail_height != ps_current_detail_height)))
+	{
+		Details->Unload();
+		xr_delete(Details);
+	}
+	//-AVO
     // Destroy Water & Terrain Shader ( vid_restart ) ( Only if level_Load is done )
     if (b_loaded)
     {
@@ -674,6 +710,7 @@ void CRender::reset_begin()
 
 void CRender::reset_end()
 {
+	std::fill(std::begin(m_sun_frame), std::end(m_sun_frame), 0u);
 	HWOCC.occq_create(occq_size);
 
 	Target = xr_new<CRenderTarget>();
@@ -1098,7 +1135,6 @@ void CRender::OnFrame()
 	PROF_EVENT("CRender::OnFrame()", PROF_CAT(Rendering));
 	shader_warmup::start_once();
 	shader_precompile::update(shader_warmup::s_variant);
-	tex_streaming::update();
 	
 	Models->DeleteQueue();
 
@@ -1121,8 +1157,14 @@ void CRender::OnFrame()
 }
 
 // Particles
+// Both reload the definitions live effects point at, so they only run without a level
 void CRender::ExportParticles()
 {
+	if (b_loaded)
+	{
+		Msg("! part_export needs the main menu without a level loaded");
+		return;
+	}
 	Msg("Export particles with R4");
 	PSLibrary.Reload();
 	PSLibrary.Save2();
@@ -1130,6 +1172,11 @@ void CRender::ExportParticles()
 
 void CRender::ImportParticles()
 {
+	if (b_loaded)
+	{
+		Msg("! part_import needs the main menu without a level loaded");
+		return;
+	}
 	Msg("Import particles with R4");
 	PSLibrary.OnDestroy();
 	PSLibrary.Load2();
@@ -1288,6 +1335,7 @@ FSlideWindowItem* CRender::getSWI(int id)
 }
 
 IRender_Target* CRender::getTarget() { return Target; }
+CBackend& CRender::get_imm_command_list() { return GMBase.cmd_list; }
 
 IRender_Light* CRender::light_create() { return Lights.Create(); }
 IRender_Glow* CRender::glow_create() { return xr_new<CGlow>(); }
@@ -1368,31 +1416,28 @@ void CRender::add_Occluder(Fbox2& bb_screenspace)
 	HOM.occlude(bb_screenspace);
 }
 
-void CRender::rmNear()
+void CRender::rmNear(CBackend& cmd_list)
 {
 	IRender_Target* T = getTarget();
-	D3D_VIEWPORT VP = {0, 0, (float)T->get_width(), (float)T->get_height(), 0, 0.02f};
+	D3D_VIEWPORT VP = {0, 0, (float)T->get_width(cmd_list), (float)T->get_height(cmd_list), 0, 0.02f};
 
-	HW.pContext->RSSetViewports(1, &VP);
-	//CHK_DX				(HW.pDevice->SetViewport(&VP));
+	cmd_list.SetViewport(VP);
 }
 
-void CRender::rmFar()
+void CRender::rmFar(CBackend& cmd_list)
 {
 	IRender_Target* T = getTarget();
-	D3D_VIEWPORT VP = {0, 0, (float)T->get_width(), (float)T->get_height(), 0.99999f, 1.f};
+	D3D_VIEWPORT VP = {0, 0, (float)T->get_width(cmd_list), (float)T->get_height(cmd_list), 0.99999f, 1.f};
 
-	HW.pContext->RSSetViewports(1, &VP);
-	//CHK_DX				(HW.pDevice->SetViewport(&VP));
+	cmd_list.SetViewport(VP);
 }
 
-void CRender::rmNormal()
+void CRender::rmNormal(CBackend& cmd_list)
 {
 	IRender_Target* T = getTarget();
-	D3D_VIEWPORT VP = {0, 0, (float)T->get_width(), (float)T->get_height(), 0, 1.f};
+	D3D_VIEWPORT VP = {0, 0, (float)T->get_width(cmd_list), (float)T->get_height(cmd_list), 0, 1.f};
 
-	HW.pContext->RSSetViewports(1, &VP);
-	//CHK_DX				(HW.pDevice->SetViewport(&VP));
+	cmd_list.SetViewport(VP);
 }
 
 //////////////////////////////////////////////////////////////////////
@@ -1416,56 +1461,32 @@ CRender::~CRender()
 
 #include "../../xrEngine/GameFont.h"
 
-#if XRCORE_PROFILER == PROFILER_OPTICK
-// Render counters at the last profiler tag, copied again after the stats screen zeroes them
-CRender::_stats g_prof_stats_tagged = {};
-#endif
-
 void CRender::Statistics(CGameFont* _F)
 {
 	CGameFont& F = *_F;
-	F.OutNext(" **** LT:%2d,LV:%2d **** ", stats.l_total, stats.l_visible);
-	stats.l_visible = 0;
-	F.OutNext("    S(%2d)   | (%2d)NS   ", stats.l_shadowed, stats.l_unshadowed);
+	F.OutNext(" **** Light accumulations: %u **** ", stats.l_visible);
+	// Package entries include the individual faces of shadowed point lights.
 	F.OutNext("LP sh(in:%u,vis:%u,r:%u) pk(%u/%u)", stats.ls_shadowed_in, stats.ls_shadowed_after_vis,
 	          stats.ls_shadowed_rendered, stats.ls_shadowed_peak_in, stats.ls_shadowed_peak_after_vis);
 	F.OutNext("LP uns p(in:%u,r:%u) s(in:%u,r:%u)", stats.ls_unshadowed_point_in, stats.ls_unshadowed_point_rendered,
 	          stats.ls_unshadowed_spot_in, stats.ls_unshadowed_spot_rendered);
 	F.OutNext("LP sh skip: pend[%u] inv[%u]", stats.ls_shadowed_pending_skipped, stats.ls_shadowed_invisible_skipped);
-	stats.ls_shadowed_in = 0;
-	stats.ls_shadowed_after_vis = 0;
-	stats.ls_shadowed_rendered = 0;
-	stats.ls_shadowed_pending_skipped = 0;
-	stats.ls_shadowed_invisible_skipped = 0;
-	stats.ls_shadowed_peak_in = 0;
-	stats.ls_shadowed_peak_after_vis = 0;
-	stats.ls_unshadowed_point_in = 0;
-	stats.ls_unshadowed_spot_in = 0;
-	stats.ls_unshadowed_point_rendered = 0;
-	stats.ls_unshadowed_spot_rendered = 0;
 	F.OutNext("smap use[%2d], merge[%2d], finalclip[%2d]", stats.s_used, stats.s_merged - stats.s_used,
 	          stats.s_finalclip);
-	stats.s_used = 0;
-	stats.s_merged = 0;
-	stats.s_finalclip = 0;
+	F.OutNext("Local queries: issued[%u] polled[%u]", stats.light_queries_issued, stats.light_queries_polled);
+	F.OutNext("Local results: vis[%u] culled[%u]", stats.light_queries_visible, stats.light_queries_culled);
+	F.OutNext("Local queries: not ready[%u] failed[%u]", stats.light_queries_not_ready, stats.light_queries_failed);
 	F.OutSkip();
 	F.OutNext(" **** Occ-Q(%03.1f) **** ", 100.f * f32(stats.o_culled) / f32(stats.o_queries ? stats.o_queries : 1));
 	F.OutNext(" total  : %2d", stats.o_queries);
-	stats.o_queries = 0;
 	F.OutNext(" culled : %2d", stats.o_culled);
-	stats.o_culled = 0;
 	F.OutSkip();
 	u32 ict = stats.ic_total + stats.ic_culled;
 	F.OutNext(" **** iCULL(%03.1f) **** ", 100.f * f32(stats.ic_culled) / f32(ict ? ict : 1));
 	F.OutNext(" visible: %2d", stats.ic_total);
-	stats.ic_total = 0;
 	F.OutNext(" culled : %2d", stats.ic_culled);
-	stats.ic_culled = 0;
 #ifdef DEBUG
 	HOM.stats	();
-#endif
-#if XRCORE_PROFILER == PROFILER_OPTICK
-	g_prof_stats_tagged = stats;
 #endif
 }
 
@@ -1530,11 +1551,7 @@ static HRESULT create_shader(
 	if (pTarget[0] == 'p')
 	{
 		SPS* sps_result = (SPS*)result;
-#ifdef USE_DX11
 		_result = HW.pDevice->CreatePixelShader(buffer, buffer_size, 0, &sps_result->ps);
-#else // #ifdef USE_DX11
-		_result			= HW.pDevice->CreatePixelShader(buffer, buffer_size, &sps_result->ps);
-#endif // #ifdef USE_DX11
 		if (!SUCCEEDED(_result))
 		{
 			Log("! PS: ", file_name);
@@ -1544,11 +1561,7 @@ static HRESULT create_shader(
 
 		ID3DShaderReflection* pReflection = 0;
 
-#ifdef USE_DX11
-        _result = D3DReflect(buffer, buffer_size, IID_PPV_ARGS(&pReflection));
-#else
-		_result			= D3D10ReflectShader( buffer, buffer_size, &pReflection);
-#endif
+		_result = D3DReflect(buffer, buffer_size, IID_PPV_ARGS(&pReflection));
 
 		//	Parse constant, texture, sampler binding
 		//	Store input signature blob
@@ -1582,11 +1595,7 @@ static HRESULT create_shader(
 	else if (pTarget[0] == 'v')
 	{
 		SVS* svs_result = (SVS*)result;
-#ifdef USE_DX11
 		_result = HW.pDevice->CreateVertexShader(buffer, buffer_size, 0, &svs_result->vs);
-#else // #ifdef USE_DX11
-		_result			= HW.pDevice->CreateVertexShader(buffer, buffer_size, &svs_result->vs);
-#endif // #ifdef USE_DX11
 
 		if (!SUCCEEDED(_result))
 		{
@@ -1596,11 +1605,7 @@ static HRESULT create_shader(
 		}
 
 		ID3DShaderReflection* pReflection = 0;
-#ifdef USE_DX11
-        _result = D3DReflect(buffer, buffer_size, IID_PPV_ARGS(&pReflection));
-#else
-		_result			= D3D10ReflectShader( buffer, buffer_size, &pReflection);
-#endif
+		_result = D3DReflect(buffer, buffer_size, IID_PPV_ARGS(&pReflection));
 
 		//	Parse constant, texture, sampler binding
 		//	Store input signature blob
@@ -1636,11 +1641,7 @@ static HRESULT create_shader(
 	else if (pTarget[0] == 'g')
 	{
 		SGS* sgs_result = (SGS*)result;
-#ifdef USE_DX11
 		_result = HW.pDevice->CreateGeometryShader(buffer, buffer_size, 0, &sgs_result->gs);
-#else // #ifdef USE_DX11
-		_result			= HW.pDevice->CreateGeometryShader(buffer, buffer_size, &sgs_result->gs);
-#endif // #ifdef USE_DX11
 		if (!SUCCEEDED(_result))
 		{
 			Log("! GS: ", file_name);
@@ -1650,11 +1651,7 @@ static HRESULT create_shader(
 
 		ID3DShaderReflection* pReflection = 0;
 
-#ifdef USE_DX11
-        _result = D3DReflect(buffer, buffer_size, IID_PPV_ARGS(&pReflection));
-#else
-		_result			= D3D10ReflectShader( buffer, buffer_size, &pReflection);
-#endif
+		_result = D3DReflect(buffer, buffer_size, IID_PPV_ARGS(&pReflection));
 
 		//	Parse constant, texture, sampler binding
 		//	Store input signature blob
@@ -1671,42 +1668,6 @@ static HRESULT create_shader(
 			Msg("! D3DReflectShader hr == 0x%08x", _result);
 		}
 	}
-		//	else if (pTarget[0] == 'c') {
-		//		SCS* scs_result = (SCS*)result;
-		//#ifdef USE_DX11
-		//		_result			= HW.pDevice->CreateComputeShader(buffer, buffer_size, 0, &scs_result->sh);
-		//#else // #ifdef USE_DX11
-		//		_result			= HW.pDevice->CreateComputeShader(buffer, buffer_size, &scs_result->sh);
-		//#endif // #ifdef USE_DX11
-		//		if ( !SUCCEEDED(_result) ) {
-		//			Log			("! CS: ", file_name);
-		//			Msg			("! CreateComputeShaderhr == 0x%08x", _result);
-		//			return		E_FAIL;
-		//		}
-		//
-		//		ID3DShaderReflection *pReflection = 0;
-		//
-		//#ifdef USE_DX11
-		//		_result			= D3DReflect( buffer, buffer_size, IID_ID3DShaderReflection, (void**)&pReflection);
-		//#else
-		//		_result			= D3D10ReflectShader( buffer, buffer_size, &pReflection);
-		//#endif
-		//
-		//		//	Parse constant, texture, sampler binding
-		//		//	Store input signature blob
-		//		if (SUCCEEDED(_result) && pReflection)
-		//		{
-		//			//	Let constant table parse it's data
-		//			scs_result->constants.parse(pReflection,RC_dest_pixel);
-		//
-		//			_RELEASE(pReflection);
-		//		}
-		//		else
-		//		{
-		//			Log	("! PS: ", file_name);
-		//			Msg	("! D3DReflectShader hr == 0x%08x", _result);
-		//		}
-		//	}
 	else if (pTarget[0] == 'c')
 	{
 		_result = create_shader(pTarget, buffer, buffer_size, file_name, (SCS*&)result, disasm);
@@ -1964,6 +1925,10 @@ HRESULT CRender::shader_compile(
 	}
 	sh_name[len] = '0' + char(o.sunstatic);
 	++len;
+
+    defines[def_it].Name = "USE_DX11";
+    defines[def_it].Definition = "1";
+    def_it++;
 
 	if (o.forceskinw)
 	{
@@ -2286,13 +2251,8 @@ HRESULT CRender::shader_compile(
 	sh_name[len] = '0' + char(HW.FeatureLevel >= D3D_FEATURE_LEVEL_11_0);
 	++len;
 
-	if (o.dx10_minmax_sm)
-	{
-		defines[def_it].Name = "USE_MINMAX_SM";
-		defines[def_it].Definition = "1";
-		def_it++;
-	}
-	sh_name[len] = '0' + char(o.dx10_minmax_sm != 0);
+	// The min max shaders define USE_MINMAX_SM themselves, its key slot stays off
+	sh_name[len] = '0';
 	++len;
 	
 	if (ps_ssfx_rain_1.w > 0)
@@ -2631,7 +2591,7 @@ HRESULT CRender::shader_compile(
 		_result = D3DCompile(pSrcData, SrcDataLen, "", defines, &Includer, pFunctionName, pTarget, Flags, 0, &code, &errors);
 		if (SUCCEEDED(_result))
 		{
-			IWriter* file = FS.w_open(file_name);
+			IWriter* file = FS.w_open_optional(file_name);
 			if (useGeneratedShaderCache)
 				file->w_u32(source_crc); // as the compile below writes it
 			file->w_u32(crc32(code->GetBufferPointer(), code->GetBufferSize()));
@@ -2655,10 +2615,9 @@ HRESULT CRender::shader_compile(
 			shader_progress::stall_wait(wait.GetElapsed_sec() * 1000.f);
 	}
 
-	if (FS.exist(file_name))
+	if (IReader* file = FS.r_open_optional(file_name))
 	{
 		PROF_EVENT("shader_compile: from the cache");
-		IReader* file = FS.r_open(file_name);
 		if (useGeneratedShaderCache)
 		{
 			if (file->length() > 8)
@@ -2692,7 +2651,7 @@ HRESULT CRender::shader_compile(
 				_result = create_shader(pTarget, (DWORD*)file->pointer(), file->elapsed(), file_name, result, o.disasm);
 			}
 		}
-		file->close();
+		FS.r_close(file);
 	}
 
 	if (FAILED(_result))
@@ -2719,7 +2678,7 @@ HRESULT CRender::shader_compile(
 		if (SUCCEEDED(_result))
 		{
 			shader_progress::compiled();
-			IWriter* file = FS.w_open(file_name);
+			IWriter* file = FS.w_open_optional(file_name);
 
 			u32 const crc = crc32(pShaderBuf->GetBufferPointer(), pShaderBuf->GetBufferSize());
 

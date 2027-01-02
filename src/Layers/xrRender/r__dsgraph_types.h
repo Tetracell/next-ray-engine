@@ -281,7 +281,7 @@ namespace R_dsgraph
         mapDSGraphItems<float, false> HUDMask;
         mapDSGraphItems<float, false> afterUpscaling;
 #endif
-		template<bool free = true>
+		template<bool free = false>
 		IC void clear_graph(RenderQueueArray& queue, u32 _priority)
 		{
 			PROF_EVENT("r_dsgraph_clear_graph", PROF_CAT(Rendering));
@@ -294,7 +294,7 @@ namespace R_dsgraph
 			}
 		}
 
-		template<bool free = true>
+		template<bool free = false>
 		IC void clear_dynamic()
 		{
 			clear_graph<free>(mapDynamicPasses, 0);
@@ -316,7 +316,7 @@ namespace R_dsgraph
 			}
 		}
 
-		template<bool free = true>
+		template<bool free = false>
 		IC void clear_static()
 		{
 			clear_graph<free>(mapStaticPasses, 0);
@@ -338,7 +338,7 @@ namespace R_dsgraph
 			}
 		}
 
-		template<bool free = true>
+		template<bool free = false>
 		IC void clear_hud()
 		{
 			if constexpr (free)
@@ -407,7 +407,7 @@ namespace R_dsgraph
 			}
 		}
 
-		template<bool free = true>
+		template<bool free = false>
 		IC void clear_lods()
 		{
 			if constexpr (free)
@@ -416,7 +416,7 @@ namespace R_dsgraph
 				mapLOD.clear();
 		}
 
-		template<bool free = true>
+		template<bool free = false>
 		IC void clear()
 		{
 			clear_dynamic<free>();

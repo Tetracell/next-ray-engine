@@ -8,6 +8,7 @@
 class ENGINE_API CAviPlayerCustom;
 class CTheoraSurface;
 class CGIFAnimationPlayer;
+class CBackend;
 
 class ECORE_API CTexture : public xr_resource_named
 {
@@ -27,12 +28,19 @@ public:
 	};
 
 public:
-	void __stdcall apply_load(u32 stage);
-	void __stdcall apply_theora(u32 stage);
-	void __stdcall apply_avi(u32 stage);
-	void __stdcall apply_seq(u32 stage);
-    void __stdcall apply_gif(u32 stage);
-	void __stdcall apply_normal(u32 stage);
+	void __stdcall apply_load(CBackend& cmd_list, u32 stage);
+	void __stdcall apply_theora(CBackend& cmd_list, u32 stage);
+	void __stdcall apply_avi(CBackend& cmd_list, u32 stage);
+	void __stdcall apply_seq(CBackend& cmd_list, u32 stage);
+    void __stdcall apply_gif(CBackend& cmd_list, u32 stage);
+	void __stdcall apply_normal(CBackend& cmd_list, u32 stage);
+#ifdef USE_DX11
+	void set_slice(int slice);
+	bool can_bind_async() const
+	{
+		return m_async_bind_ready.load(std::memory_order_acquire);
+	}
+#endif
 
 	void Preload();
 	void Load();
@@ -78,15 +86,6 @@ public:
 		return desc.Height;
 	}
 
-#ifdef USE_DX11
-	// Texture streaming (r4_tex_stream), see dx10SH_Texture.cpp
-	void stream_request();
-	void stream_swap_in();
-	void stream_evict();
-	void stream_whole_now();
-	void stream_drop();
-#endif
-
 	void video_Sync(u32 _time) { m_play_time = _time; }
 	void video_Play(BOOL looped, u32 _time = 0xFFFFFFFF);
 	void video_Pause(BOOL state);
@@ -97,11 +96,17 @@ public:
 	virtual ~CTexture();
 
 #if defined(USE_DX10) || defined(USE_DX11)
-	ID3DShaderResourceView*				get_SRView() {return m_pSRView;}
+	ID3DShaderResourceView* get_SRView()
+	{
+#ifdef USE_DX11
+		directAccess.store(true, std::memory_order_relaxed);
+#endif
+		return m_pSRView;
+	}
 	// The view the texture binds, without ownership: a kept lamp shadow map in place of the atlas (light_smap_keep).
 	// The caller restores the texture's own view afterwards
 	void								set_SRView(ID3DShaderResourceView* v) { m_pSRView = v; }
-	void								apply_view(u32 stage) { Apply(stage); } // bind the current view on that stage
+	void								apply_view(CBackend& cmd_list, u32 stage) { Apply(cmd_list, stage); } // bind the current view on that stage
 	// Exchanges the resources and views of two render target textures of the same size and format (the post-process
 	// ping-pong, CRenderTarget::post_result); the backend's binding cache of both is cleared by the caller
 	void								surface_swap(CTexture& other)
@@ -124,10 +129,17 @@ public:
 private:
 	IC void wait_for_loading() const { while (flags.bLoading){SwitchToThread();} }
 	IC BOOL desc_valid() { wait_for_loading(); return pSurface==desc_cache; }
-	IC void desc_enshure() { wait_for_loading(); if (!desc_valid()) desc_update(); }
+	IC void desc_enshure()
+	{
+#ifdef USE_DX11
+		directAccess.store(true, std::memory_order_relaxed);
+#endif
+		wait_for_loading();
+		if (!desc_valid()) desc_update();
+	}
 	void desc_update();
 #if defined(USE_DX10) || defined(USE_DX11)
-	void								Apply			(u32 dwStage);
+	void								Apply			(CBackend& cmd_list, u32 dwStage);
 	void								ProcessStaging();
 	void set_surface(ID3DBaseTexture* surf);
 	D3D_USAGE							GetUsage();
@@ -137,21 +149,41 @@ private:
 public: //	Public class members (must be encapsulated furthur)
 	struct
 	{
-		u32 bLoaded : 1;
-		u32 bLoading : 1;
+		// Loader threads write these, so they live outside the shared bitfield word
+		xr_atomic_bool bLoaded;
+		xr_atomic_bool bLoading;
 		u32 bUser : 1;
 		u32 seqCycles : 1;
-		u32 MemoryUsage : 27;
 #if defined(USE_DX10) || defined(USE_DX11)
 		u32					bLoadedAsStaging: 1;
 #endif	//	USE_DX10
+		u32 MemoryUsage;
 	} flags;
 
-    u32 dwLastUsedFrame = 0; // frame index of last Apply() call — used for eviction
+	xr_atomic_u32 dwLastUsedFrame{0}; // Multiple deferred contexts can bind the same texture.
     // Set by owners that copy the surface instead of applying it, eviction skips these
     bool bNoEvict = false;
+    // Set while the manager holds a reference that keeps the texture cached
+    bool bPrefetched = false;
 
-	xr_delegate<void(u32)> bind;
+#ifdef USE_DX11
+private:
+	// Workers can check readiness while the loader is still updating flags and bind.
+	xr_atomic_bool m_async_bind_ready{false};
+	void publish_async_binding()
+	{
+		if (!flags.bLoadedAsStaging && bind == xr_make_delegate(this, &CTexture::apply_normal))
+			m_async_bind_ready.store(true, std::memory_order_release);
+	}
+public:
+	// Only ordinary DDS textures that reload through Apply can skip a bulk upload.
+	xr_atomic_bool directAccess{false};
+	xr_atomic_bool regularDDS{false};
+	bool cold = false; // Protected by creationGuard
+	u32 previousUse = ~0u;
+#endif
+
+	xr_delegate<void(CBackend&, u32)> bind;
 
 
 	CAviPlayerCustom* pAVI;
@@ -162,26 +194,16 @@ public: //	Public class members (must be encapsulated furthur)
 	bool m_is_hot = false;		//--DSR-- HeatVision
 	bool m_is_glowing = false;	//--DSR-- SilencerOverheat
 	u8 m_mip_skip = 0; // mip levels dropped when loading (texture_lod)
-	bool m_on_demand = false; // not loaded with the level, only when used (weather sky textures, r4_sky_on_demand)
-	u32 m_last_used = 0; // Device.dwTimeContinual of the last bind
-#ifdef USE_DX11
-	// Texture streaming (r4_tex_stream): loaded small with the level, whole on its first bind
-	bool m_stream_eligible = false; // a world texture (set when created)
-	u8 m_stream = 0; // 0 not streamed, 1 small, 2 whole one loading, 3 whole
-	u8 m_stream_small_skip = 0;
-	u8 m_stream_pending_skip = 0;
-	u32 m_stream_small_mem = 0;
-	u32 m_stream_pending_mem = 0;
-	ID3DBaseTexture* m_stream_small = nullptr; // the small version, kept while the whole one is used
-	ID3DBaseTexture* m_stream_pending = nullptr; // the whole one, loaded in the background
-	std::atomic<bool> m_stream_done{ false }; // the background load finished (m_stream_pending set, may be null)
-#endif
 
 	union
 	{
 		u32 m_play_time; // sync theora time
 		u32 seqMSPF; // Sequence data milliseconds per frame
 	};
+
+#ifdef USE_DX11
+	int curr_slice;
+#endif
 
 private:
 	ID3DBaseTexture* pSurface;
@@ -196,6 +218,10 @@ private:
 
 #if defined(USE_DX10) || defined(USE_DX11)
 	ID3DShaderResourceView*			m_pSRView;
+#ifdef USE_DX11
+	ID3DShaderResourceView* srv_all;
+	xr_vector<ID3DShaderResourceView*> srv_per_slice;
+#endif
 	// Sequence view data
 	xr_vector<ID3DShaderResourceView*>m_seqSRView;
 #endif	//	USE_DX10

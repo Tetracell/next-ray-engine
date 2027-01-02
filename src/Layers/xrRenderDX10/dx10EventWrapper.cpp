@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #pragma hdrstop
 #include "dx10EventWrapper.h"
+#include "../xrRender/R_Backend.h"
 #include "dx10GpuTimeline.h"
 #include "../xrRender/HW.h"
 #include "../../xrEngine/renderdoc_integration.h"
@@ -71,14 +72,20 @@ namespace
     }
 }
 
-
-dxPixEventWrapper::dxPixEventWrapper(LPCWSTR wszName, u32 color) : annotation(nullptr), perf_event(false),
-    gpu_scope(ps_r__gpu_timeline ? gpu_timeline::scope_begin(wszName) : gpu_timeline::no_scope)
+dxPixEventWrapper::dxPixEventWrapper(CBackend& cmd_list, LPCWSTR wszName, u32 color)
+    : annotation(nullptr), perf_event(false), gpu_prof(false),
+      gpu_scope(ps_r__gpu_timeline && cmd_list.context_id == CHW::IMM_CTX_ID
+          ? gpu_timeline::scope_begin(wszName) : gpu_timeline::no_scope)
 {
 #ifdef USE_DX11
-    gpu_profiler::event_begin(wszName); // GPU time per scope for the performance overlay
+    // GPU time per scope for the performance overlay: its timestamp queries live on the immediate context
+    if (cmd_list.context_id == CHW::IMM_CTX_ID)
+    {
+        gpu_profiler::event_begin(wszName);
+        gpu_prof = true;
+    }
 #endif
-    ID3DUserDefinedAnnotation* const listener = HW.pAnnotation;
+    ID3DUserDefinedAnnotation* const listener = cmd_list.pAnnotation;
     if (!listener)
         return;
 
@@ -99,7 +106,8 @@ dxPixEventWrapper::dxPixEventWrapper(LPCWSTR wszName, u32 color) : annotation(nu
 dxPixEventWrapper::~dxPixEventWrapper()
 {
 #ifdef USE_DX11
-    gpu_profiler::event_end();
+    if (gpu_prof)
+        gpu_profiler::event_end();
 #endif
     if (perf_event)
         dx10_perf().end();
