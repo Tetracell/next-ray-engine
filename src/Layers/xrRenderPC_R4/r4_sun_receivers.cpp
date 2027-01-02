@@ -72,9 +72,11 @@ namespace
 	u32 s_count = 0;
 	bool s_valid = false;
 
+	bool s_cull = false;
+	std::atomic<u32> s_stats_request_ms{0};
 	bool s_stats = false;
 	u32 s_end_time = 0, s_frames = 0, s_frames_valid = 0;
-	std::atomic<u64> s_tested[kCascades], s_culled[kCascades];
+	std::atomic<u64> s_tested[kCascades]{}, s_culled[kCascades]{};
 
 	void release()
 	{
@@ -190,11 +192,12 @@ namespace
 		s_stats = false;
 		const double f = double(_max(1u, s_frames_valid));
 		Msg("* [Sun casters] per frame over %u frames (%u with receivers), culling %s, static casters per cascade:",
-			s_frames, s_frames_valid, ps_r4_sun_caster_cull ? "on" : "off");
+			s_frames, s_frames_valid, s_cull ? "on" : "off");
 		for (u32 c = 0; c < kCascades; c++)
 		{
-			const u64 t = s_tested[c], k = s_culled[c];
-			Msg("*   cascade %u  tested %7.1f, %s %7.1f (%.0f%%)", c, double(t) / f, ps_r4_sun_caster_cull ? "culled" : "would be culled",
+			const u64 t = s_tested[c].load(std::memory_order_relaxed);
+			const u64 k = s_culled[c].load(std::memory_order_relaxed);
+			Msg("*   cascade %u  tested %7.1f, %s %7.1f (%.0f%%)", c, double(t) / f, s_cull ? "culled" : "would be culled",
 				double(k) / f, t ? 100.0 * double(k) / double(t) : 0.0);
 		}
 		xrLogger::FlushLog();
@@ -203,26 +206,34 @@ namespace
 
 bool wanted()
 {
-	return ps_r4_sun_caster_cull || s_stats;
+	return s_cull || s_stats;
 }
 
 void start_stats(float seconds)
 {
-	s_stats = true;
-	s_end_time = Device.dwTimeGlobal + iFloor(seconds * 1000.f);
-	s_frames = s_frames_valid = 0;
-	for (u32 c = 0; c < kCascades; c++)
-		s_tested[c] = s_culled[c] = 0;
+	s_stats_request_ms.store(u32(_max(1, iFloor(seconds * 1000.f))), std::memory_order_relaxed);
 	Msg("* [Sun casters] measuring for %.0f s...", seconds);
 }
 
 void frame_begin(bool usable)
 {
 	s_valid = false;
-	if (!usable)
-		return;
+	s_cull = ps_r4_sun_caster_cull != 0;
+	if (const u32 duration = s_stats_request_ms.exchange(0, std::memory_order_relaxed))
+	{
+		s_end_time = Device.dwTimeGlobal + duration;
+		s_frames = s_frames_valid = 0;
+		for (u32 c = 0; c < kCascades; ++c)
+		{
+			s_tested[c].store(0, std::memory_order_relaxed);
+			s_culled[c].store(0, std::memory_order_relaxed);
+		}
+		s_stats = true;
+	}
 	if (s_stats && Device.dwTimeGlobal >= s_end_time)
 		finish_stats();
+	if (!usable)
+		return;
 	if (!wanted())
 	{
 		if (s_mask_gpu)
@@ -347,7 +358,7 @@ bool test_caster(const Fbox& box, u32 c)
 	if (!s_valid || c >= s_count)
 		return false;
 	if (s_stats)
-		s_tested[c]++;
+		s_tested[c].fetch_add(1, std::memory_order_relaxed);
 
 	float min_x = 2.f, max_x = -2.f, min_y = 2.f, max_y = -2.f;
 	for (int i = 0; i < 8; i++)
@@ -383,8 +394,8 @@ bool test_caster(const Fbox& box, u32 c)
 		}
 	}
 	if (s_stats)
-		s_culled[c]++;
-	return ps_r4_sun_caster_cull != 0;
+		s_culled[c].fetch_add(1, std::memory_order_relaxed);
+	return s_cull;
 }
 
 void destroy()

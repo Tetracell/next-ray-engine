@@ -3,6 +3,7 @@
 #if RENDER == R_R4
 #include "FTreeVisual.h"
 #include "../xrRenderPC_R4/TextureBudget.h"
+#include "../xrRenderPC_R4/r4_hiz.h"
 #endif
 #include "../../xrEngine/igame_persistent.h"
 
@@ -22,6 +23,7 @@ extern int ps_r2_mt_render;
 #if RENDER == R_R4
 extern int ps_r2_mt_render_sun_task;
 extern int ps_r2_mt_render_sun_early;
+extern int ps_r4_cull_freeze;
 #endif
 
 static void set_visibility_thresholds()
@@ -94,6 +96,9 @@ void CRender::StartEarlyVisibility()
 	}
 	if (!early.sector)
 		return;
+
+	// Publish both readbacks before any early scene or cascade gather starts.
+	hiz::frame_begin(!o.dx10_msaa, ps_r4_cull_freeze != 0);
 
 	early.camera = &Device.StageCameraFrame();
 	early.frame = early.camera->frame;
@@ -314,6 +319,7 @@ void CRender::clear_level_graphs()
 
 #if RENDER == R_R4
 	std::fill(std::begin(m_sun_frame), std::end(m_sun_frame), 0u);
+	hiz::destroy();
 #endif
 }
 
@@ -400,6 +406,9 @@ void CRender::Calculate()
 	}
 
 #if RENDER == R_R4
+	if (!early.active)
+		hiz::frame_begin(!Device.m_SecondViewport.IsSVPFrame() && !o.dx10_msaa, ps_r4_cull_freeze != 0);
+
 	// A setting can change after the actor launched the capture. Join before
 	// eviction touches textures referenced by early shadow packets.
 	if (early_sun.active && !early_textures_safe())

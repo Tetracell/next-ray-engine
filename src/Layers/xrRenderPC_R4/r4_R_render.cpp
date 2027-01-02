@@ -223,7 +223,7 @@ void CRender::discard_early_static()
 {
 	for (u32 i = 0; i < scene_plan.workers; ++i)
 		if (scene_plan.ranges[i].early)
-			scene_static_cmd_lists[i].discard();
+			scene_static_recordings[i].list.discard();
 	scene_plan = {};
 }
 
@@ -359,6 +359,10 @@ void CRender::Render()
 			early.active = false;
 		}
 		Target->disable_aniso();
+
+		// Capture world depth before HUD rendering alters the depth buffer.
+		if (!Device.m_SecondViewport.IsSVPFrame() && !o.dx10_msaa)
+			hiz::capture(HW.pBaseZB, Device.mFullTransform, Device.dwWidth, Device.dwHeight);
 	}
 
 	//  Redotix99: for 3D Shader Based Scopes 	

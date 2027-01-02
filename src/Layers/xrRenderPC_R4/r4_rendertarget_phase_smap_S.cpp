@@ -11,6 +11,7 @@ void CRenderTarget::phase_smap_spot_clear(CBackend& cmd_list)
 	// Spot shadow rendering starts from a known D3D state. ClearState bypasses
 	// CBackend, so invalidate its mirrors before recording the next light.
 	HW.get_context(CHW::IMM_CTX_ID)->ClearState();
+	SSManager.InvalidateBindings(CHW::IMM_CTX_ID);
 	cmd_list.Invalidate();
 	rt_smap_depth->set_slice_write(cmd_list.context_id, 0);
 	cmd_list.set_pass_targets(rt_smap_surf, nullptr, nullptr, rt_smap_depth);

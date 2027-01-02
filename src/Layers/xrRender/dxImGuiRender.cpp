@@ -98,6 +98,7 @@ void dxImGuiRender::Render(ImDrawData* data)
     // The timeline window shows its own draw cost through this scope
     const u32 scope = ps_r__gpu_timeline ? gpu_timeline::scope_begin(L"imgui") : gpu_timeline::no_scope;
     ImGui_ImplDX11_RenderDrawData(data);
+    SSManager.InvalidateSlots(CHW::IMM_CTX_ID, dx10SamplerStateCache::Stage::PS, 1);
     // ImGui restores only part of the device state (and clears HS/DS/CS without restoring them),
     // so drop RCache's whole cached view of it; the next draws rebind what they need.
     RCache.InvalidateCache();

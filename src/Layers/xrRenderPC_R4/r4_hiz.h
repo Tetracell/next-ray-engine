@@ -10,8 +10,8 @@
 namespace hiz
 {
 	void start_stats(float seconds);
-	// Start of the main view. usable: this view is the one the depth comes from (not the 3D scope's)
-	void frame_begin(bool usable);
+	// Publish readbacks before visibility tasks start. A frozen view keeps its last Hi-Z tiles.
+	void frame_begin(bool usable, bool frozen);
 	// Main view after scene geometry: snapshot depth for sun receivers and/or reduce it for Hi-Z.
 	// used_w, used_h: the part of the depth buffer the scene was drawn into (0: all of it)
 	void capture(ID3DDepthStencilView* depth, const Fmatrix& view_proj, u32 used_w = 0, u32 used_h = 0);
@@ -21,7 +21,5 @@ namespace hiz
 	bool test_dynamic(const Fsphere& sphere);
 	// This frame's depth copy (after the scene geometry), for the sun receiver mask: false without one
 	bool depth_copy(ID3DShaderResourceView*& srv, Fmatrix& view_proj, u32& width, u32& height);
-	// r4_cull_freeze: keep the depth tiles read last (no new captures) while frozen
-	void set_frozen(bool frozen);
 	void destroy();
 }

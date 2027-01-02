@@ -143,9 +143,8 @@ void CRender::level_Unload()
 {
 	if (0 == g_pGameLevel) return;
 	if (!b_loaded) return;
-	tree_instancing_reset();
-
 	clear_level_graphs();
+	tree_instancing_reset();
 
 	u32 I;
 

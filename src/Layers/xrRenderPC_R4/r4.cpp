@@ -651,6 +651,7 @@ extern void tree_instancing_reset();
 
 void CRender::destroy()
 {
+	discard_calculations();
 	tree_instancing_reset();
 	shader_warmup::stop(); // before the device goes
 	shader_precompile::stop();
@@ -658,7 +659,6 @@ void CRender::destroy()
 	light_smap_keep::destroy();
 	m_bMakeAsyncSS = false;
 	FluidManager.Destroy();
-	discard_calculations();
 	GMUI3D.clear();
 	scene_dynamic_cmd_list.OnDeviceDestroy();
 	for (auto& commands : scene_static_cmd_lists)
@@ -682,8 +682,9 @@ void CRender::destroy()
 
 void CRender::reset_begin()
 {
-	tree_instancing_reset();
 	discard_calculations();
+	tree_instancing_reset();
+	hiz::destroy();
 	GMUI3D.clear();
 	dxRenderDeviceRender::Instance().Resources->reset_begin();
 

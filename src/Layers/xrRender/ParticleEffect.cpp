@@ -93,6 +93,7 @@ CParticleEffect::~CParticleEffect()
 
 void CParticleEffect::Play()
 {
+	m_collision_bounds_valid = false;
 	m_RT_Flags.set(flRT_DefferedStop,FALSE);
 	m_RT_Flags.set(flRT_Playing,TRUE);
 	ParticleManager()->PlayEffect(m_HandleEffect, m_HandleActionList);
@@ -119,6 +120,10 @@ void CParticleEffect::RefreshShader()
 
 void CParticleEffect::UpdateParent(const Fmatrix& m, const Fvector& velocity, BOOL bXFORM)
 {
+	const bool was_local = m_RT_Flags.is(flRT_XFORM) != 0;
+	const Fvector& origin = was_local ? m_XFORM.c : m_InitialPosition;
+	if (was_local != (bXFORM != FALSE) || !origin.similar(m.c))
+		m_collision_bounds_valid = false;
 	m_RT_Flags.set(flRT_XFORM, bXFORM);
 	if (bXFORM) m_XFORM.set(m);
 	else
@@ -133,6 +138,18 @@ void CParticleEffect::UpdateParent(const Fmatrix& m, const Fvector& velocity, BO
 // when it waits), its instances, particles and collision rays, the top ones to the log. Finds the effect behind a
 // slow "Particles Wait" / mt_rain_particles_ms without guessing.
 extern thread_local u32 g_pe_collision_rays;
+
+static Fsphere world_particle_sphere(const CParticleEffect& effect, const Fbox& box)
+{
+	Fbox world_box;
+	if (effect.m_RT_Flags.is(CParticleEffect::flRT_XFORM))
+		world_box.xform(box, effect.m_XFORM);
+	else
+		world_box = box;
+	Fsphere sphere;
+	world_box.getsphere(sphere.P, sphere.R);
+	return sphere;
+}
 namespace particle_stats
 {
 	struct def_stats
@@ -146,6 +163,11 @@ namespace particle_stats
 	static std::atomic<bool> s_active{ false };
 	static u32 s_frame_start = 0, s_end_time = 0;
 	static u64 s_ticks_total = 0;
+
+	bool enabled()
+	{
+		return s_active.load(std::memory_order_relaxed);
+	}
 
 	void start(float seconds)
 	{
@@ -200,7 +222,7 @@ namespace particle_stats
 		u32 rays0 = 0;
 		explicit scope(CParticleEffect* e) : pe(e)
 		{
-			if (!s_active.load(std::memory_order_relaxed))
+			if (!enabled())
 				return;
 			rays0 = g_pe_collision_rays;
 			t0 = CPU::QPC();
@@ -217,7 +239,9 @@ namespace particle_stats
 			PAPI::Particle* particles = nullptr;
 			u32 p_cnt = 0;
 			ParticleManager()->GetParticles(pe->GetHandleEffect(), particles, p_cnt);
-			const float dist = Device.vCameraPosition.distance_to(pe->vis.sphere.P);
+			const float dist = Device.vCameraPosition.distance_to(
+				pe->m_RT_Flags.is(CParticleEffect::flRT_XFORM)
+					? world_particle_sphere(*pe, pe->vis.box).P : pe->vis.sphere.P);
 
 			xrCriticalSectionGuard g(s_lock);
 			if (!s_active)
@@ -244,14 +268,35 @@ namespace particle_stats
 // r__particle_collision_dist: effects farther than this from the camera skip their collision rays (0 = always collide).
 // 01-01 swamp: Campfire Visual Rework's wind effects cast ~700 rays a frame from campfires ~565 m away on average
 extern float ps_r__particle_collision_dist;
-static bool collision_in_range(const CParticleEffect* pe)
+bool CParticleEffect::collision_in_range(const PAPI::Particle* particles, u32 count) const
 {
 #ifndef _EDITOR
-	if (ps_r__particle_collision_dist <= 0.f)
+	const float cutoff = ps_r__particle_collision_dist;
+	if (cutoff <= 0.f || !m_collision_bounds_valid || !count)
 		return true;
-	// The effect's bounds from the last update, grown by their radius
-	const float d = ps_r__particle_collision_dist + pe->vis.sphere.R;
-	return Device.vCameraPosition.distance_to_sqr(pe->vis.sphere.P) <= d * d;
+
+	const Fsphere bounds = m_RT_Flags.is(flRT_XFORM) ? world_particle_sphere(*this, vis.box) : vis.sphere;
+	const auto outside = [&](const Fsphere& sphere)
+	{
+		const float d = cutoff + sphere.R;
+		return Device.vCameraPosition.distance_to_sqr(sphere.P) > d * d;
+	};
+	if (!outside(bounds))
+		return true;
+
+	// The simulation has already advanced. Check the current ray segments
+	// before skipping a distant effect that may have moved or spawned nearby.
+	Fbox swept;
+	swept.invalidate();
+	for (u32 i = 0; i < count; ++i)
+	{
+		const auto& p = particles[i];
+		if (!_valid(p.pos) || !_valid(p.posB))
+			return true;
+		swept.modify(p.pos);
+		swept.modify(p.posB);
+	}
+	return !outside(world_particle_sphere(*this, swept));
 #else
 	return true;
 #endif
@@ -304,8 +349,13 @@ void CParticleEffect::OnFrame(u32 frame_dt)
 				// our actions
 				if (m_Def->m_Flags.is(CPEDef::dfFramed | CPEDef::dfAnimated))
 					m_Def->ExecuteAnimate(particles, p_cnt, fDT_STEP);
-				if (m_Def->m_Flags.is(CPEDef::dfCollision) && collision_in_range(this))
+				if (m_Def->m_Flags.is(CPEDef::dfCollision) && collision_in_range(particles, p_cnt))
+				{
 					m_Def->ExecuteCollision(particles, p_cnt, fDT_STEP, this, m_CollisionCallback);
+					ParticleManager()->GetParticles(m_HandleEffect, particles, p_cnt);
+				}
+
+				m_collision_bounds_valid = false;
 				
 				//-move action
 				if (p_cnt)
@@ -329,6 +379,7 @@ void CParticleEffect::OnFrame(u32 frame_dt)
 					}
 					vis.box.grow(p_size);
 					vis.box.getsphere(vis.sphere.P, vis.sphere.R);
+					m_collision_bounds_valid = vis.box.is_valid() && _valid(vis.sphere.P) && _valid(vis.sphere.R);
 				}
 				if (m_RT_Flags.is(flRT_DefferedStop) && (0 == p_cnt))
 				{
@@ -352,11 +403,20 @@ void CParticleEffect::OnFrame(u32 frame_dt)
 			PAPI::Particle* particles = NULL;
 			u32 p_cnt = 0;
 			ParticleManager()->GetParticles(m_HandleEffect, particles, p_cnt);
-			if (!particles) return;
+			if (!particles)
+			{
+				m_collision_bounds_valid = false;
+				return;
+			}
 			if (m_Def->m_Flags.is(CPEDef::dfFramed | CPEDef::dfAnimated))
 				m_Def->ExecuteAnimate(particles, p_cnt, Device.fTimeDelta);
-			if (m_Def->m_Flags.is(CPEDef::dfCollision) && collision_in_range(this))
+			if (m_Def->m_Flags.is(CPEDef::dfCollision) && collision_in_range(particles, p_cnt))
+			{
 				m_Def->ExecuteCollision(particles, p_cnt, Device.fTimeDelta, this, m_CollisionCallback);
+				ParticleManager()->GetParticles(m_HandleEffect, particles, p_cnt);
+			}
+
+			m_collision_bounds_valid = false;
 			if (p_cnt)
 			{
 				vis.box.invalidate();
@@ -372,6 +432,7 @@ void CParticleEffect::OnFrame(u32 frame_dt)
 				}
 				vis.box.grow(p_size);
 				vis.box.getsphere(vis.sphere.P, vis.sphere.R);
+				m_collision_bounds_valid = vis.box.is_valid() && _valid(vis.sphere.P) && _valid(vis.sphere.R);
 			}
 			
 			bool deffered_stop = true;
@@ -402,6 +463,7 @@ void CParticleEffect::OnFrame(u32 frame_dt)
 
 BOOL CParticleEffect::Compile(CPEDef* def)
 {
+	m_collision_bounds_valid = false;
 	m_Def = def;
 	if (m_Def)
 	{

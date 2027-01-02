@@ -88,7 +88,10 @@ void ComputeShader::Dispatch(CBackend& cmd_list, u32 dimx, u32 dimy, u32 dimz)
 		HW.get_context(context_id)->CSSetShaderResources(0, m_Textures.size(), &m_Textures[0]);
 
 	if (!m_Samplers.empty())
+	{
 		HW.get_context(context_id)->CSSetSamplers(0, m_Samplers.size(), &m_Samplers[0]);
+		SSManager.InvalidateSlots(context_id, dx10SamplerStateCache::Stage::CS, (1u << m_Samplers.size()) - 1);
+	}
 
 	if (!m_Outputs.empty())
 	{

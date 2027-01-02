@@ -31,12 +31,11 @@ public:
 	// geometry and share one draw, each with its own constants (instance_rows float4: m_xform, m_xform_v, c_scale,
 	// c_bias, c_sun as the shader reads them)
 	static const u32 instance_rows = 9;
-	virtual u64 instance_key(float LOD) { return 0; } // 0: not instanced
+	virtual u64 instance_key(float LOD) const { return 0; } // 0: not instanced
 	void write_instance(CBackend& cmd_list, Fvector4* rows) const;
 	virtual void render_instances(CBackend& cmd_list, float LOD, u32 phase, u32 count) {} // the shared constants (this tree's), then count instances
 protected:
-	u64 m_inst_key = 0; // instance_key's geometry part, made on first use
-	u32 m_inst_lods = 0; // FTreeVisual_PM: its LODs
+	u64 m_inst_key = 0; // Geometry key, initialized before the visual is published.
 public:
 #endif
 
@@ -53,7 +52,7 @@ public:
 
 	virtual void Render(CBackend& cmd_list, float LOD, u32 phase); // LOD - Level Of Detail  [0.0f - min, 1.0f - max], Ignored
 #ifdef USE_DX11
-	virtual u64 instance_key(float LOD);
+	u64 instance_key(float LOD) const override;
 	virtual void render_instances(CBackend& cmd_list, float LOD, u32 phase, u32 count);
 #endif
 	virtual void Load(LPCSTR N, IReader* data, u32 dwFlags);
@@ -70,13 +69,16 @@ class FTreeVisual_PM : public FTreeVisual
 private:
 	FSlideWindowItem* pSWI;
 	u32 last_lod;
+#ifdef USE_DX11
+	u32 m_inst_lods = 0;
+#endif
 public:
 	FTreeVisual_PM(void);
 	virtual ~FTreeVisual_PM(void);
 
 	virtual void Render(CBackend& cmd_list, float LOD, u32 phase); // LOD - Level Of Detail  [0.0f - min, 1.0f - max], Ignored
 #ifdef USE_DX11
-	virtual u64 instance_key(float LOD);
+	u64 instance_key(float LOD) const override;
 	virtual void render_instances(CBackend& cmd_list, float LOD, u32 phase, u32 count);
 #endif
 	virtual void Load(LPCSTR N, IReader* data, u32 dwFlags);

@@ -541,11 +541,10 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual, bool pre
 #endif
 
 #ifdef USE_DX11
-	// Tree instancing (r__dsgraph_render.cpp): the tree's geometry at its LOD (as r_dsgraph_render_graph's calcLOD), here
-	// while the visual is in the cache
+	// Tree instancing uses the published geometry key and this packet's explicit LOD.
 	u64 inst_key = 0;
 	if (ps_r4_tree_instancing && (pVisual->Type == MT_TREE_ST || pVisual->Type == MT_TREE_PM))
-		inst_key = static_cast<FTreeVisual*>(pVisual)->instance_key(
+		inst_key = static_cast<const FTreeVisual*>(pVisual)->instance_key(
 			_sqrt(clampr((SSA - r_ssaGLOD_end) / (r_ssaGLOD_start - r_ssaGLOD_end), 0.f, 1.f)));
 #endif
 

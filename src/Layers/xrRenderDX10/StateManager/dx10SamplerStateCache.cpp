@@ -45,24 +45,37 @@ dx10SamplerStateCache::~dx10SamplerStateCache()
 
 dx10SamplerStateCache::SHandle dx10SamplerStateCache::GetState(D3D_SAMPLER_DESC& desc)
 {
+	const auto validate = [this](StateDecs& state)
+	{
+		state.MaxAnisotropy = m_uiMaxAnisotropy;
+		state.MipLODBias = m_uiMipLODBias;
+		dx10StateUtils::ValidateState(state);
+	};
 #ifdef USE_DX11
+	{
+		// Writers take every context lock, so one shared lock suffices here.
+		xrSRWLockGuard read(m_contexts[CHW::IMM_CTX_ID].lock, true);
+		StateDecs candidate = desc;
+		validate(candidate);
+		const SHandle found = FindState(candidate, dx10StateUtils::GetHash(candidate));
+		if (found != hInvalidHandle)
+		{
+			desc = candidate;
+			return found;
+		}
+	}
 	WriteGuard write(*this);
 #endif
-
-	//	MaxAnisitropy is reset by ValidateState if not aplicable
-	//	to the filter mode used.
-	desc.MaxAnisotropy = m_uiMaxAnisotropy;
-	desc.MipLODBias = m_uiMipLODBias;
-	dx10StateUtils::ValidateState(desc);
-
-	u32 crc = dx10StateUtils::GetHash(desc);
+	// Revalidate the original descriptor under the write lock. Settings or
+	// the cache may have changed since the shared lookup.
+	validate(desc);
+	const u32 crc = dx10StateUtils::GetHash(desc);
 
 	SHandle hResult = FindState(desc, crc);
 
 	if (hResult == hInvalidHandle)
 	{
 		StateRecord rec;
-		rec.m_crc = crc;
 		CreateStates(rec, desc);
 		hResult = m_StateArray.size();
 		m_StateArray.push_back(rec);
@@ -75,6 +88,7 @@ void dx10SamplerStateCache::CreateStates(StateRecord& rec, const StateDecs& desc
 {
 	_RELEASE(rec.m_pState);
 	CHK_DX(HW.pDevice->CreateSamplerState(&desc, &rec.m_pState));
+	rec.m_crc = dx10StateUtils::GetHash(desc);
 #ifdef USE_DX11
 	_RELEASE(rec.m_pAniso1x);
 	// Validation already sets non-anisotropic filters to 1x.
@@ -101,10 +115,32 @@ dx10SamplerStateCache::SHandle dx10SamplerStateCache::FindState(const StateDecs&
 	return hInvalidHandle;
 }
 
+#ifdef USE_DX11
+void dx10SamplerStateCache::InvalidateBindings(u32 context_id)
+{
+	VERIFY(context_id < CHW::D3DContextCount);
+	auto& context = m_contexts[context_id];
+	xrSRWLockGuard lock(context.lock);
+	for (auto& stage : context.stages)
+		stage.valid = 0;
+}
+
+void dx10SamplerStateCache::InvalidateSlots(u32 context_id, Stage stage, u32 mask)
+{
+	VERIFY(context_id < CHW::D3DContextCount);
+	auto& context = m_contexts[context_id];
+	xrSRWLockGuard lock(context.lock);
+	context.stages[static_cast<u32>(stage)].valid &= ~mask;
+}
+#endif
+
 void dx10SamplerStateCache::ClearStateArray()
 {
 #ifdef USE_DX11
 	WriteGuard write(*this);
+	for (auto& context : m_contexts)
+		for (auto& stage : context.stages)
+			stage.valid = 0;
 #endif
 	for (u32 i = 0; i < m_StateArray.size(); ++i)
 	{
@@ -147,13 +183,46 @@ void dx10SamplerStateCache::ApplySamplers(u32 context_id, const dx10State& state
 	};
 
 	auto* context = HW.get_context(context_id);
+#ifdef USE_DX11
+	static_assert(slots < 32);
+	constexpr u32 all_slots = (1u << slots) - 1;
+	const auto apply = [&](Stage stage, const HArray& samplers, auto bind)
+	{
+		prepare(samplers);
+		auto& previous = recording.stages[static_cast<u32>(stage)];
+		const auto changed = [&](u32 i)
+		{
+			return !(previous.valid & (1u << i)) || previous.bound[i] != bound[i];
+		};
+		for (u32 i = 0; i < slots;)
+		{
+			if (!changed(i))
+			{
+				++i;
+				continue;
+			}
+
+			const u32 start = i;
+			do
+			{
+				previous.bound[i] = bound[i];
+				++i;
+			} while (i < slots && changed(i));
+			(context->*bind)(start, i - start, bound + start);
+		}
+		previous.valid = all_slots;
+	};
+
+	apply(Stage::GS, state.m_GSSamplers, &ID3D11DeviceContext::GSSetSamplers);
+	apply(Stage::VS, state.m_VSSamplers, &ID3D11DeviceContext::VSSetSamplers);
+	apply(Stage::PS, state.m_PSSamplers, &ID3D11DeviceContext::PSSetSamplers);
+	apply(Stage::HS, state.m_HSSamplers, &ID3D11DeviceContext::HSSetSamplers);
+	apply(Stage::DS, state.m_DSSamplers, &ID3D11DeviceContext::DSSetSamplers);
+	apply(Stage::CS, state.m_CSSamplers, &ID3D11DeviceContext::CSSetSamplers);
+#else
 	context->GSSetSamplers(0, slots, prepare(state.m_GSSamplers));
 	context->VSSetSamplers(0, slots, prepare(state.m_VSSamplers));
 	context->PSSetSamplers(0, slots, prepare(state.m_PSSamplers));
-#ifdef USE_DX11
-	context->HSSetSamplers(0, slots, prepare(state.m_HSSamplers));
-	context->DSSetSamplers(0, slots, prepare(state.m_DSSamplers));
-	context->CSSetSamplers(0, slots, prepare(state.m_CSSamplers));
 #endif
 }
 

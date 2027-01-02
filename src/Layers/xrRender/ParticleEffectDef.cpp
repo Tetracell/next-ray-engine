@@ -9,6 +9,7 @@
 #else
 #define AnsiString std::string
 #include "ParticleEffectActions.h"
+#include <atomic>
 #endif
 
 //---------------------------------------------------------------------------
@@ -21,6 +22,7 @@ extern int ps_r__particle_collision_mt;
 #ifndef _EDITOR
 // stat_particles: collision rays cast by the effect updating on this thread (the update reads it before and after)
 thread_local u32 g_pe_collision_rays = 0;
+namespace particle_stats { bool enabled(); }
 #endif
 
 //------------------------------------------------------------------------------
@@ -158,6 +160,7 @@ void CPEDef::ExecuteCollision(PAPI::Particle* particles, u32 p_cnt, float dt, CP
 #ifndef _EDITOR
 	PROF_EVENT("CPEDef::ExecuteCollision", PROF_CAT(VFX));
 	const bool dyn = !!m_Flags.is(dfCollisionDyn);
+	const bool count_rays = particle_stats::enabled();
 
 	// Static ray casts only read the level mesh and keep their scratch data per thread,
 	// so the first one for every particle can run on the worker pool. Hits, removal,
@@ -167,13 +170,14 @@ void CPEDef::ExecuteCollision(PAPI::Particle* particles, u32 p_cnt, float dt, CP
 	const bool use_prepick = ps_r__particle_collision_mt && p_cnt >= 16;
 	if (use_prepick)
 	{
-		g_pe_collision_rays += p_cnt;
+		std::atomic<u32> prepick_rays{0};
 		prepick.resize(p_cnt);
 		CObjectSpace& space = g_pGameLevel->ObjectSpace;
 		const u32 chunk = 16;
 		const u32 chunks = (p_cnt + chunk - 1) / chunk;
 		xr_parallel_for(0u, chunks, [&](u32 c)
 		{
+			u32 rays = 0;
 			const u32 end = std::min(p_cnt, (c + 1) * chunk);
 			for (u32 i = c * chunk; i < end; i++)
 			{
@@ -185,18 +189,24 @@ void CPEDef::ExecuteCollision(PAPI::Particle* particles, u32 p_cnt, float dt, CP
 				Fvector dir;
 				dir.sub(m.pos, m.posB);
 				const float dist = dir.magnitude();
-				if (dist < EPS)
+				if (!(dist >= EPS))
 					continue;
 				dir.div(dist);
 
 				collide::rq_result RQ;
+				if (count_rays)
+					++rays;
 				if (space.RayPick(m.posB, dir, dist, collide::rqtStatic, RQ, nullptr))
 				{
 					out.range = RQ.range;
 					out.element = RQ.element;
 				}
 			}
+			if (rays)
+				prepick_rays.fetch_add(rays, std::memory_order_relaxed);
 		});
+		if (count_rays)
+			g_pe_collision_rays += prepick_rays.load(std::memory_order_relaxed);
 	}
 #endif
 
@@ -232,7 +242,8 @@ void CPEDef::ExecuteCollision(PAPI::Particle* particles, u32 p_cnt, float dt, CP
 					hit = pre.range >= 0.f;
 					if (dyn)
 					{
-						g_pe_collision_rays++;
+						if (count_rays)
+							++g_pe_collision_rays;
 						collide::rq_result RD;
 						if (g_pGameLevel->ObjectSpace.RayPick(m.posB, dir, RQ.range, collide::rqtObject, RD, NULL)
 							&& RD.O && (!hit || RD.range < RQ.range))
@@ -245,7 +256,8 @@ void CPEDef::ExecuteCollision(PAPI::Particle* particles, u32 p_cnt, float dt, CP
 				else
 				{
 					collide::rq_target RT = dyn ? collide::rqtBoth : collide::rqtStatic;
-					g_pe_collision_rays++;
+					if (count_rays)
+						++g_pe_collision_rays;
 					hit = g_pGameLevel->ObjectSpace.RayPick(m.posB, dir, dist, RT, RQ, NULL);
 				}
 				if (hit)

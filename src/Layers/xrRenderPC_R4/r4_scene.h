@@ -263,6 +263,14 @@ class MainScenePass
 		PROF_TAG("Scene static recorded early", u32(range.early));
 		Graph::render_queue_range(commands, queue.data() + range.start, range.count, CRender::PHASE_NORMAL, true);
 		commands.early_static = false;
+
+		auto& recording = renderer.scene_static_recordings[index];
+		{
+			PROF_EVENT("Scene: finalize static", PROF_CAT(Rendering));
+			commands.finish(recording.list);
+		}
+		if (range.early)
+			recording.ready.set();
 	}
 
 	static Plan balance(const Plan& spans, u32 limit)
@@ -510,11 +518,6 @@ class MainScenePass
 		PROF_TAG("Scene dynamic draws", commands.stat.calls);
 	}
 
-	void submit(CBackend& commands)
-	{
-		commands.submit();
-	}
-
 	void restore_scene()
 	{
 		// ExecuteCommandList(FALSE) reset the pipeline. Invalidate preserves
@@ -549,29 +552,46 @@ class MainScenePass
 	void finish_static(bool dynamic_deferred)
 	{
 		u32 cursor = draw_static_prefix();
-		{
-			PROF_EVENT("Scene: join static", PROF_CAT(Rendering));
-			if (renderer.early.active && renderer.early.record)
-				renderer.early.statics.wait();
-			for (u32 i = 0; i < workers; ++i)
-				if (!ranges[i].early)
-					renderer.scene_static_tasks[i].wait();
-		}
+		bool recordings_joined = false;
+		const bool early = renderer.early.active && renderer.early.record;
 		PROF_EVENT("Scene: submit static", PROF_CAT(Rendering));
 		for (u32 i = 0; i < workers; ++i)
 		{
 			const auto& range = ranges[i];
 			if (cursor < range.start)
 			{
+				// Only known static meshes can draw while other ranges record.
+				if (!recordings_joined && std::any_of(queue.data() + cursor, queue.data() + range.start,
+					[](const auto& packet) { return !static_mesh(packet.item.pVisual->Type); }))
+				{
+					PROF_EVENT("Scene: join static before immediate visuals", PROF_CAT(Rendering));
+					if (early)
+						renderer.early.statics.wait();
+					for (u32 j = i; j < workers; ++j)
+						if (!ranges[j].early)
+							renderer.scene_static_tasks[j].wait();
+					recordings_joined = true;
+				}
 				if (i)
 					restore_scene();
 				else
 					immediate.set_xform_world(Fidentity);
 				Graph::render_queue_range(immediate, queue.data() + cursor, range.start - cursor, CRender::PHASE_NORMAL, true);
 			}
-			submit(renderer.scene_static_cmd_lists[i]);
+			auto& recording = renderer.scene_static_recordings[i];
+			if (!recordings_joined)
+			{
+				PROF_EVENT("Scene: wait for static range", PROF_CAT(Rendering));
+				if (range.early)
+					recording.ready.wait();
+				else
+					renderer.scene_static_tasks[i].wait();
+			}
+			recording.list.execute();
 			cursor = range.start + range.count;
 		}
+		if (early && !recordings_joined)
+			renderer.early.statics.wait();
 		// A second pass may reference the same visual, so it follows all
 		// first-pass recordings. Skip the pipeline restore between lists.
 		bool extra_pass = false;
@@ -617,6 +637,7 @@ public:
 			for (u32 i = 0; i < workers; ++i)
 				if (ranges[i].early)
 				{
+					renderer.scene_static_recordings[i].ready.reset();
 					indices[count++] = i;
 					packets += ranges[i].count;
 				}
@@ -679,7 +700,7 @@ public:
 		if (dynamic)
 		{
 			PROF_EVENT("Scene: submit dynamic", PROF_CAT(Rendering));
-			submit(renderer.scene_dynamic_cmd_list);
+			renderer.scene_dynamic_cmd_list.submit();
 			restore_scene();
 		}
 		else

@@ -4,6 +4,9 @@
 #include "FBasicVisual.h"
 
 #include "R_sun_support.h"
+#if RENDER == R_R4
+#include "../xrRenderPC_R4/r4_sun_receivers.h"
+#endif
 
 static_assert(SE_SUN_NEAR == 0);
 static_assert(SE_SUN_MIDDLE == 1);
@@ -92,6 +95,9 @@ static void allocate_sun_graphs(CRender& renderer)
 		renderer.DSGraphPool.acquire_graph(id, u32(0),
 			u32(STYPE_RENDERABLE + STYPE_RENDERABLESHADOW),
 			{ true, false, false, false, true, false, false }, CRender::PHASE_SMAP);
+#if RENDER == R_R4
+		renderer.DSGraphPool.get_context(id).i_sun_cascade = int(i);
+#endif
 	}
 }
 
@@ -434,6 +440,15 @@ void CRender::sync_sun_cascades()
 		return;
 
 #if RENDER == R_R4
+	// The gather has published the final transforms. The mask is for a later
+	// frame and can use the immediate context while the current lists are pending.
+	if (sun_receivers::wanted() && !Device.m_SecondViewport.IsSVPFrame() && !o.dx10_msaa)
+	{
+		Fmatrix xforms[light::DirectionalDataCount];
+		for (u32 i = 0; i < light::DirectionalDataCount; ++i)
+			xforms[i] = m_sun_cascades[i].xform;
+		sun_receivers::dispatch(xforms, light::DirectionalDataCount);
+	}
 	if (m_sun_recording != SunRecording::Async)
 #endif
 		render_sun_cascades();

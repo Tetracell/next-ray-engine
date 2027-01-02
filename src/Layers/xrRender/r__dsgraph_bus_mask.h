@@ -222,6 +222,7 @@ static void bus_mask_base_to_slot0(CBackend& cmd_list, const SPS* ps)
 		ID3DSamplerState* s = nullptr;
 		HW.get_context(cmd_list.context_id)->PSGetSamplers(ps->bus_base_s, 1, &s);
 		HW.get_context(cmd_list.context_id)->PSSetSamplers(0, 1, &s);
+		SSManager.InvalidateSlots(cmd_list.context_id, dx10SamplerStateCache::Stage::PS, 1);
 		_RELEASE(s);
 	}
 }

@@ -57,6 +57,9 @@ namespace
 	xr_vector<float> s_tiles;
 	Fmatrix s_tiles_view_proj;
 	bool s_tiles_valid = false;
+	bool s_cull = false;
+	u32 s_begin_frame = u32(-1);
+	bool s_begin_usable = false;
 
 	// This frame's copy
 	u32 s_copy_frame = u32(-1);
@@ -67,6 +70,7 @@ namespace
 	bool s_frozen_valid = false;
 
 	// Measuring
+	std::atomic<u32> s_stats_request_ms{0};
 	bool s_stats = false;
 	u32 s_end_time = 0, s_frames = 0, s_frames_with_tiles = 0;
 	enum { kind_static, kind_tree, kind_dynamic, kinds };
@@ -236,7 +240,7 @@ namespace
 
 	bool wants_tiles()
 	{
-		return ps_r4_hiz_cull || s_stats;
+		return s_cull || s_stats;
 	}
 
 	void finish_stats()
@@ -244,14 +248,14 @@ namespace
 		s_stats = false;
 		const double f = double(_max(1u, s_frames_with_tiles));
 		Msg("* [Hi-Z] per frame over %u frames (%u with depth to test against), culling %s, objects the main view draws:",
-			s_frames, s_frames_with_tiles, ps_r4_hiz_cull ? "on" : "off");
+			s_frames, s_frames_with_tiles, s_cull ? "on" : "off");
 		static const char* names[] = { "static", "trees", "dynamic" };
 		for (int i = 0; i < kinds; i++)
 		{
 			const u64 tested = s_tested[i].load(std::memory_order_relaxed);
 			const u64 occluded = s_occluded[i].load(std::memory_order_relaxed);
 			Msg("*   %-6s tested %7.1f, %s %7.1f (%.0f%%)", names[i], double(tested) / f,
-				ps_r4_hiz_cull ? "culled" : "would be culled", double(occluded) / f,
+				s_cull ? "culled" : "would be culled", double(occluded) / f,
 				tested ? 100.0 * double(occluded) / double(tested) : 0.0);
 		}
 		xrLogger::FlushLog();
@@ -260,37 +264,42 @@ namespace
 
 void start_stats(float seconds)
 {
-	s_stats = true;
-	s_end_time = Device.dwTimeGlobal + iFloor(seconds * 1000.f);
-	s_frames = 0;
-	s_frames_with_tiles = 0;
-	for (int i = 0; i < kinds; i++)
-	{
-		s_tested[i].store(0, std::memory_order_relaxed);
-		s_occluded[i].store(0, std::memory_order_relaxed);
-	}
+	s_stats_request_ms.store(u32(_max(1, iFloor(seconds * 1000.f))), std::memory_order_relaxed);
 	Msg("* [Hi-Z] measuring for %.0f s...", seconds);
 }
 
-void set_frozen(bool frozen)
+void frame_begin(bool usable, bool frozen)
 {
+	// A rejected early capture can fall back to Calculate in the same view.
+	if (s_begin_frame == Device.dwFrame && s_begin_usable == usable && s_frozen == frozen)
+		return;
 	if (frozen && !s_frozen)
 		s_frozen_valid = s_tiles_valid;
 	s_frozen = frozen;
-}
-
-void frame_begin(bool usable)
-{
+	s_begin_frame = Device.dwFrame;
+	s_begin_usable = usable;
 	s_copy_frame = u32(-1);
+	s_cull = ps_r4_hiz_cull != 0;
+	if (const u32 duration = s_stats_request_ms.exchange(0, std::memory_order_relaxed))
+	{
+		s_end_time = Device.dwTimeGlobal + duration;
+		s_frames = s_frames_with_tiles = 0;
+		for (int i = 0; i < kinds; ++i)
+		{
+			s_tested[i].store(0, std::memory_order_relaxed);
+			s_occluded[i].store(0, std::memory_order_relaxed);
+		}
+		s_stats = true;
+	}
+	if (s_stats && Device.dwTimeGlobal >= s_end_time)
+		finish_stats();
+	sun_receivers::frame_begin(usable && !s_frozen);
 	if (s_frozen)
 	{
-		s_tiles_valid = s_frozen_valid && usable;
+		s_tiles_valid = s_frozen_valid && usable && wants_tiles();
 		return;
 	}
 	s_tiles_valid = false;
-	if (s_stats && Device.dwTimeGlobal >= s_end_time)
-		finish_stats();
-	sun_receivers::frame_begin(usable);
 	if (!wants_tiles())
 	{
 		if (!sun_receivers::wanted() && s_depth)
@@ -417,7 +426,7 @@ bool test_box(const Fbox& box, int kind)
 	}
 	if (s_stats)
 		s_occluded[kind].fetch_add(1, std::memory_order_relaxed);
-	return ps_r4_hiz_cull != 0;
+	return s_cull;
 }
 }
 
@@ -452,6 +461,8 @@ void destroy()
 	release_targets();
 	_RELEASE(s_reduce);
 	s_reduce_failed = false;
+	s_begin_frame = u32(-1);
+	s_frozen = s_frozen_valid = false;
 	s_stats = false;
 }
 }

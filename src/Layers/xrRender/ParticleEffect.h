@@ -28,6 +28,8 @@ namespace PS
 		s32 m_MemDT;
 
 		Fvector m_InitialPosition;
+		bool m_collision_bounds_valid = false;
+		bool collision_in_range(const PAPI::Particle* particles, u32 count) const;
 	public:
 		CPEDef* m_Def;
 		Fmatrix m_XFORM;

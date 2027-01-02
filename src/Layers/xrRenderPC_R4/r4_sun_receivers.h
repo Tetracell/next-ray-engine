@@ -15,7 +15,7 @@ namespace sun_receivers
 	void start_stats(float seconds);
 	// Start of the main view (with the Hi-Z readback). usable: not the 3D scope's view, whose cascades cull nothing
 	void frame_begin(bool usable);
-	// Cascades set up, before their casters are captured
+	// Immediate context, after world depth and the finalized cascade transforms are available.
 	void dispatch(const Fmatrix* cascade_xforms, u32 count);
 	// Static caster for a cascade: true to cull it. Called from several cascades' threads at once
 	bool test_caster(const Fbox& box, u32 cascade);

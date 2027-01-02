@@ -26,6 +26,10 @@ public:
 
 	void ApplySamplers(u32 context_id, const dx10State& state);
 #ifdef USE_DX11
+	enum class Stage { GS, VS, PS, HS, DS, CS, Count };
+	void InvalidateBindings(u32 context_id);
+	void InvalidateSlots(u32 context_id, Stage stage, u32 mask);
+
 	void SetAnisotropyEnabled(u32 context_id, bool enabled)
 	{
 		VERIFY(context_id < CHW::D3DContextCount);
@@ -53,11 +57,19 @@ private:
 
 	xr_vector<StateRecord> m_StateArray;
 #ifdef USE_DX11
-	// Each recording owner uses its own cache line. Shadows default to 1x.
+	struct StageBindings
+	{
+		IDeviceState* bound[D3D_COMMONSHADER_SAMPLER_SLOT_COUNT]{};
+		u32 valid = 0;
+	};
+
+	// Each context has one recording owner. The lock also protects sampler
+	// references from concurrent changes to the shared state array.
 	struct alignas(64) ContextState
 	{
 		xrSRWLock lock;
-		bool anisotropyEnabled = false;
+		bool anisotropyEnabled = false; // Shadows default to 1x.
+		StageBindings stages[static_cast<u32>(Stage::Count)];
 	};
 	ContextState m_contexts[CHW::D3DContextCount];
 	struct WriteGuard;

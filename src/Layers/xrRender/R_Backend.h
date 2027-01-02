@@ -598,6 +598,7 @@ public:
 		~CommandList() { _RELEASE(commands); }
 
 		u32 execute();
+		void discard();
 	};
 
 	void finish(CommandList& list);

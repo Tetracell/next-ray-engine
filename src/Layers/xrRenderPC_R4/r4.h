@@ -242,6 +242,13 @@ public:
 		u32 workers = 0;
 	} scene_plan;
 
+	// Each planned range owns its finished recording until playback or cancellation.
+	struct StaticRecording
+	{
+		CBackend::CommandList list;
+		xr_concurrency_event ready; // Early ranges share a task group.
+	} scene_static_recordings[RenderContext::SceneStaticCount];
+
 	// Values used by opaque shaders before Device publishes the final frame matrices.
 	struct StaticFrame
 	{

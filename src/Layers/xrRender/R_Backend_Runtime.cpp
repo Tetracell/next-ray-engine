@@ -36,6 +36,7 @@ void CBackend::finish(CommandList& list)
 	list.counters = stat;
 	stat = {};
 	// FinishCommandList(FALSE) resets this context even when playback is delayed.
+	SSManager.InvalidateBindings(context_id);
 	Invalidate();
 }
 
@@ -44,6 +45,7 @@ u32 CBackend::CommandList::execute()
 	VERIFY(commands);
 	PROF_TAG("DX11 command lists submitted", 1u);
 	HW.get_context(CHW::IMM_CTX_ID)->ExecuteCommandList(commands, FALSE);
+	SSManager.InvalidateBindings(CHW::IMM_CTX_ID);
 	_RELEASE(commands);
 	RCache.stat.merge(counters);
 	Device.Statistic->RenderDUMP_DT_Render.accum += counters.detail_render_ticks;
@@ -58,23 +60,22 @@ void CBackend::submit()
 	list.execute();
 }
 
-void CBackend::discard()
+void CBackend::CommandList::discard()
 {
-	VERIFY(context_id < CHW::IMM_CTX_ID);
+	VERIFY(commands);
 	PROF_TAG("DX11 command lists discarded", 1u);
-
-	// Finishing and releasing without execution is the D3D11 discard path.
-	// It also releases every resource retained by the abandoned recording.
-	ID3D11CommandList* command_list = nullptr;
-	CHK_DX(HW.get_context(context_id)->FinishCommandList(FALSE, &command_list));
-	VERIFY(command_list);
-	_RELEASE(command_list);
+	_RELEASE(commands);
 
 	// CPU time was spent even when culling produced an empty recording.
-	Device.Statistic->RenderDUMP_DT_Render.accum += stat.detail_render_ticks;
-	Device.Statistic->RenderDUMP_DT_Render.count += stat.detail_render_count;
-	stat = {};
-	Invalidate();
+	Device.Statistic->RenderDUMP_DT_Render.accum += counters.detail_render_ticks;
+	Device.Statistic->RenderDUMP_DT_Render.count += counters.detail_render_count;
+}
+
+void CBackend::discard()
+{
+	CommandList list;
+	finish(list);
+	list.discard();
 }
 #endif
 
@@ -87,6 +88,9 @@ void CBackend::OnFrameEnd()
 	{
 #if defined(USE_DX10) || defined(USE_DX11)
 		HW.get_context(CHW::IMM_CTX_ID)->ClearState();
+#ifdef USE_DX11
+		SSManager.InvalidateBindings(CHW::IMM_CTX_ID);
+#endif
 		Invalidate();
 #else	//	USE_DX10
 
