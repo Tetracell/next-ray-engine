@@ -7,6 +7,11 @@
 
 float psShedulerCurrent = 10.f;
 float psShedulerTarget = 10.f;
+// sheduler_budget_max: the most milliseconds a frame the scheduled (non-realtime) updates may take. The budget adapts
+// between 3 ms and this: it grows while updates are left overdue (busy places with many NPCs), which is what makes
+// those frames long. Lower it to keep frame times even; overdue objects then update a little less often (their
+// updates get the real elapsed time, so the game logic stays right). 66 = as before
+float psShedulerMax = 66.f;
 const float psShedulerReaction = 0.1f;
 
 //-------------------------------------------------------------------------------------
@@ -576,8 +581,11 @@ void CSheduler::UpdateFinalize()
 {
 	PROF_EVENT(PROF_CAT(GameLogic));
 
-	clamp(psShedulerTarget, 3.f, 66.f);
+	clamp(psShedulerTarget, 3.f, psShedulerMax);
 	psShedulerCurrent = 0.9f * psShedulerCurrent + 0.1f * psShedulerTarget;
+	// A lower max from the console applies at once, not over the next frames
+	if (psShedulerCurrent > psShedulerMax)
+		psShedulerCurrent = psShedulerMax;
 	Device.Statistic->fShedulerLoad = psShedulerCurrent;
 
 	// Finalize
