@@ -597,10 +597,31 @@ namespace crash_saving {
 	extern void _save_impl();
 }
 
+// A quickload on the same level (Game:QuickLoad) restarts only the simulation: the precache frames can run out before
+// the actor's spawn reaches the client, and scripts on the loading screen callbacks then find no db.actor (GAMMA's ledge
+// grabbing reads the actor on on_loading_screen_key_prompt). Hold the callbacks, and the loading screen, until the
+// actor exists, for at most this long
+static constexpr u32 game_loaded_actor_wait_ms = 10000;
+static u32 s_game_loaded_wait_start = 0;
+
 void CGamePersistent::game_loaded()
 {
 	if (Device.dwPrecacheFrame <= 2)
 	{
+		if (!g_actor && g_pGameLevel && g_pGameLevel->bReady && m_game_params.m_e_game_type == eGameIDSingle)
+		{
+			const u32 now = Device.TimerAsync();
+			if (!s_game_loaded_wait_start)
+				s_game_loaded_wait_start = now ? now : 1;
+			if (now - s_game_loaded_wait_start < game_loaded_actor_wait_ms)
+				return; // m_intro_event stays bound: called again next frame
+			Msg("! game_loaded: no actor after %u ms, the loading screen callbacks run without it",
+				game_loaded_actor_wait_ms);
+		}
+		else if (s_game_loaded_wait_start && g_actor)
+			Msg("* game_loaded: waited %u ms for the actor", Device.TimerAsync() - s_game_loaded_wait_start);
+		s_game_loaded_wait_start = 0;
+
 		// A level change behind a black screen (fade_transitions): no "press any key", its callbacks as if a key
 		// was pressed at once, then the level fades in (CScreenFade)
 		if (g_pGameLevel && g_pGameLevel->bReady && g_screen_fade.loading_black() &&
